@@ -123,7 +123,9 @@
         
         .accordion-content { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.4s ease-out; }
         .accordion-content.open { grid-template-rows: 1fr; }
-        .accordion-inner { overflow: hidden; }
+        .accordion-inner { overflow: hidden; min-height: 0; }
+        /* [2026-11-29] بلا هذا يبقى حشو p-4 ظاهراً فيرى العميل عنوان أول خانة في الخطوة المغلقة ويضغطه بلا استجابة */
+        .accordion-content:not(.open) > .accordion-inner { padding-top: 0; padding-bottom: 0; }
 
 /* 
 🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥
@@ -133,7 +135,7 @@
         .otp-input { text-align: center; font-family: monospace; font-size: 1.5rem; }
         .error-field { border-color: #ef4444 !important; background-color: #fef2f2 !important; box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.2); transition: all 0.3s ease; }
         .success-field { border-color: #10b981 !important; box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.2); transition: all 0.3s ease; }
-        .locked-step { opacity: 0.5; pointer-events: none; }
+        .locked-step { opacity: 0.5; }
         .modal-backdrop { backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
         
         .skin-radio-group input[type="radio"] { display: none; }
@@ -620,7 +622,7 @@
                         </div>
 
                         <div class="bg-indigo-50/50 border border-indigo-100 p-3 rounded-xl">
-                            <label class="block text-[11px] font-semibold text-indigo-900 mb-1.5">شروط الشريك المطلوب <span class="text-red-500">*</span></label>
+                            <label class="block text-[11px] font-semibold text-indigo-900 mb-1.5">شروط الشريك المطلوب <span class="text-red-500">*</span> <span class="text-[9px] font-normal text-indigo-600">(اختر من الخيارات، أو اكتب، أو كلاهما)</span></label>
                             <div id="partnerTagsContainer" class="flex flex-wrap gap-1 mb-2"></div>
                             <textarea id="partnerSpecs" required rows="2" maxlength="120" oninput="updateCharCount('partnerSpecs', 'partnerCounter')" class="w-full p-2 border border-indigo-200 rounded-lg outline-none focus:ring-2 focus:ring-indigo-400 resize-none text-xs" placeholder="اكتب شروطك في الشريك هنا (الحد الأقصى 120 حرف)..."></textarea>
                             <div class="flex justify-end mt-1 px-1">
@@ -990,37 +992,84 @@ function getCombinedPartnerSpecs() {
 }
 
 // --- دوال الحفظ التلقائي واستعادة المسودة ---
+// [2026-11-29] لقطة كاملة لما اختاره المسجّل، تُستعمل للمسودة ولإعادة الاختيارات بعد وصول القوائم من الخادم.
+// الترتيب مهم: كل خانة بعد الخانة التي تبني قائمتها أو تُظهرها. المعلومات السرية لا تُحفظ في المسودة على الجهاز.
+const FORM_ORDER = ['#gender', '#calType', 'firstName', 'relation', 'nationality', 'customNationality', '#tribalStatus', 'tribeName', 'familyName', '#originLocation', 'originInside', 'originOutside', '#residenceLoc', 'ksaCity', 'worldCountry', 'worldCity', 'maritalStatus', 'childrenCount', 'custodyStatus', 'menMarriageType', 'womenMarriageType', 'acceptMarried', '*menSpecOpts', '*womenAltMarriage', 'dobDay', 'dobMonth', 'dobYear', 'height', 'weight', '#skinColor', 'hairLength', 'hairTexture', 'bodyShape', 'education', 'jobStatus', 'customJob', 'monthlyIncome', 'specialInfo', '*myInfoTags', '*partnerTags', 'additionalInfo', 'partnerSpecs', 'howHeard'];
+let restoringForm = false;
+
+function snapshotForm() {
+    const snap = {};
+    FORM_ORDER.forEach(key => {
+        if (key[0] === '#') { const c = document.querySelector(`input[name="${key.slice(1)}"]:checked`); if (c) snap[key] = c.value; }
+        else if (key[0] === '*') { snap[key] = Array.from(document.querySelectorAll(`input[name="${key.slice(1)}"]:checked`)).map(c => c.value); }
+        else { const el = document.getElementById(key); if (el && el.value) snap[key] = el.value; }
+    });
+    return snap;
+}
+
+function restoreForm(snap) {
+    restoringForm = true;
+    try {
+        FORM_ORDER.forEach(key => {
+            const val = snap[key];
+            if (val === undefined || val === null || val === '') return;
+            if (key[0] === '#') {
+                const el = Array.from(document.querySelectorAll(`input[name="${key.slice(1)}"]`)).find(r => r.value === val);
+                if (el && !el.checked) { el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); }
+            } else if (key[0] === '*') {
+                document.querySelectorAll(`input[name="${key.slice(1)}"]`).forEach(cb => { if (val.includes(cb.value)) cb.checked = true; });
+            } else {
+                const el = document.getElementById(key);
+                if (!el || el.value === val) return;
+                setVal(key, val);
+                if (key === 'childrenCount') handleChildrenChange();
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        });
+        calculateEstimatedAge();
+        updateCharCount('additionalInfo', 'addInfoCounter'); updateCharCount('partnerSpecs', 'partnerCounter');
+    } finally { restoringForm = false; }
+    updateSmartProgressBar();
+}
+
 function saveDraft() {
-    if (!verifiedFullPhone || isAdminMode) return;
-    
-    const fnEl = document.getElementById('firstName'); const rEl = document.getElementById('relation'); const nEl = document.getElementById('nationality');
-    const ksEl = document.getElementById('ksaCity'); const wcEl = document.getElementById('worldCountry'); const msEl = document.getElementById('maritalStatus');
-    const hEl = document.getElementById('height'); const wtEl = document.getElementById('weight'); const edEl = document.getElementById('education'); const jbEl = document.getElementById('jobStatus');
-    
-    const draftData = {
-        firstName: fnEl ? fnEl.value : '', relation: rEl ? rEl.value : '', gender: document.querySelector('input[name="gender"]:checked')?.value, nationality: nEl ? nEl.value : '',
-        residenceLoc: document.querySelector('input[name="residenceLoc"]:checked')?.value, ksaCity: ksEl ? ksEl.value : '', worldCountry: wcEl ? wcEl.value : '',
-        maritalStatus: msEl ? msEl.value : '', height: hEl ? hEl.value : '', weight: wtEl ? wtEl.value : '', education: edEl ? edEl.value : '', jobStatus: jbEl ? jbEl.value : ''
-    };
-    localStorage.setItem(`draft_${verifiedFullPhone}`, JSON.stringify(draftData));
+    if (!verifiedFullPhone || isAdminMode || editInfoState || restoringForm) return;
+    const form = document.getElementById('mainFormSection'); if (!form || form.classList.contains('hidden')) return;
+    const snap = snapshotForm(); delete snap.specialInfo;
+    localStorage.setItem(`draft_${verifiedFullPhone}`, JSON.stringify({ v: 2, snap: snap }));
     const indicator = document.getElementById('draftIndicator'); if (indicator) { indicator.classList.remove('hidden'); setTimeout(() => indicator.classList.add('hidden'), 2000); }
 }
 
+// تفتح الخطوات التي اكتملت وتقف عند أول خطوة ناقصة
+function reopenCompletedSteps() {
+    let target = 5;
+    for (let i = 1; i <= 4; i++) {
+        if (!validateStep(i).isValid) { target = i; break; }
+        const badge = document.getElementById(`step-${i}-badge`);
+        if (badge) { badge.className = "w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center font-bold text-xs"; badge.innerHTML = "✓"; }
+        const next = document.getElementById(`step-${i + 1}-card`); if (next) next.classList.remove('locked-step', 'opacity-50');
+    }
+    document.querySelectorAll('#registrationForm .error-field').forEach(el => el.classList.remove('error-field'));
+    openSpecificStep(target);
+}
+
 function checkAndRestoreDraft() {
-    if (!verifiedFullPhone || isAdminMode) return; 
+    if (!verifiedFullPhone || isAdminMode || editInfoState) return;
     const draft = localStorage.getItem(`draft_${verifiedFullPhone}`);
     if (draft) {
         showConfirmModal("يوجد طلب غير مكتمل محفوظ مسبقاً. هل تريد استعادته لتكملة البيانات؟", () => {
             try {
                 const data = JSON.parse(draft);
-                if(data.gender) {
-                    checkRad('gender', data.gender);
-                    setTimeout(() => {
-                        if(data.firstName) setVal('firstName', data.firstName); if(data.relation) setVal('relation', data.relation); if(data.nationality) setVal('nationality', data.nationality); if(data.residenceLoc) checkRad('residenceLoc', data.residenceLoc);
-                        if(data.ksaCity) setVal('ksaCity', data.ksaCity); if(data.worldCountry) setVal('worldCountry', data.worldCountry); if(data.maritalStatus) setVal('maritalStatus', data.maritalStatus);
-                        if(data.height) setVal('height', data.height); if(data.weight) setVal('weight', data.weight); if(data.education) setVal('education', data.education); if(data.jobStatus) setVal('jobStatus', data.jobStatus);
-                        showMsgModal("نجاح", "تمت استعادة البيانات المحفوظة.");
-                    }, 500);
+                let snap = data.snap;
+                if (!snap) { // مسودة بالصيغة القديمة
+                    snap = {};
+                    Object.keys(data).forEach(k => { if (data[k]) snap[k === 'gender' ? '#gender' : k === 'residenceLoc' ? '#residenceLoc' : k] = data[k]; });
+                }
+                if (snap['#gender']) {
+                    restoreForm(snap);
+                    reopenCompletedSteps();
+                    saveDraft();
+                    setTimeout(() => showMsgModal("نجاح", "تمت استعادة البيانات المحفوظة. راجعها ثم أكمل."), 100);
                 }
             } catch(e) { console.error('Error parsing draft', e); }
         }, () => { localStorage.removeItem(`draft_${verifiedFullPhone}`); });
@@ -1032,6 +1081,8 @@ function handleFormInteraction(e) {
     if(e.target.hasAttribute('required') || e.target.classList.contains('conditional-required')) {
         validateSingleField(e.target);
     }
+    if (e.target.name === 'partnerTags' && getCombinedPartnerSpecs()) { const ps = document.getElementById('partnerSpecs'); if (ps) ps.classList.remove('error-field'); }
+    if (DIGIT_FIELDS[e.target.id]) showDigitWarning(e.target.id);
     updateSmartProgressBar();
     if(typeof saveDraft === 'function') saveDraft();
 }
@@ -1075,7 +1126,7 @@ function updateSmartProgressBar() {
             }
         } else {
             totalRequired++;
-            if (el.value && el.value.trim() !== '') filledRequired++;
+            if (isFieldFilled(el)) filledRequired++;
         }
     });
 
@@ -1108,7 +1159,7 @@ function validateStep(stepNum) {
     requiredElements.forEach(el => {
         if(el.type === 'radio') {
             radioGroups.add(el.name);
-        } else if(!el.value || el.value.trim() === '') {
+        } else if(!isFieldFilled(el)) {
             isValid = false;
             el.classList.add('error-field');
             el.classList.add('animate-bounce'); 
@@ -1131,7 +1182,43 @@ function validateStep(stepNum) {
         }
     });
 
-    return { isValid };
+    const digitBad = digitProblems(stepContent);
+    digitBad.forEach(id => { isValid = false; const el = document.getElementById(id); el.classList.add('error-field'); showDigitWarning(id); });
+
+    return { isValid, digitBad };
+}
+
+// [2026-11-29] «شروط الشريك» تكتمل بخيار جاهز أو بالكتابة
+function isFieldFilled(el) {
+    if (el.id === 'partnerSpecs') return !!getCombinedPartnerSpecs();
+    return !!(el.value && el.value.trim() !== '');
+}
+
+// [2026-11-29] حدود الأرقام تُبيَّن تحت الخانة أثناء الكتابة بدل الرفض بعد التعهد (القواعد من DIGIT_LIMITS)
+const DIGIT_FIELDS = { firstName: 'name', familyName: 'familyName', tribeName: 'tribeName', customNationality: 'nationality', worldCity: 'residence', customJob: 'job', additionalInfo: 'additionalInfo', partnerSpecs: 'partnerSpecs' };
+function digitMessage(id) {
+    if (isAdminMode) return '';
+    const el = document.getElementById(id); const rule = DIGIT_LIMITS.find(r => r.key === DIGIT_FIELDS[id]);
+    if (!el || !rule || el.closest('.hidden')) return '';
+    const digits = el.value.match(/[0-9٠-٩۰-۹]/g);
+    if (!digits || digits.length <= rule.max) return '';
+    return rule.max === 0 ? 'هذه الخانة لا تقبل أرقاماً، اكتبها بالحروف.' : `لا تقبل هذه الخانة أكثر من ${rule.maxText}. احذف الزائد أو اكتبه بالحروف.`;
+}
+function showDigitWarning(id) {
+    const el = document.getElementById(id); if (!el) return;
+    const msg = digitMessage(id); let box = document.getElementById(id + '_digitWarn');
+    if (!box) { if (!msg) return; box = document.createElement('p'); box.id = id + '_digitWarn'; box.className = 'text-red-600 text-[11px] font-bold mt-1 leading-relaxed'; el.insertAdjacentElement('afterend', box); }
+    box.innerText = msg; box.classList.toggle('hidden', !msg);
+    if (msg) { el.classList.add('error-field'); el.classList.remove('success-field'); } else el.classList.remove('error-field');
+}
+function digitProblems(root) {
+    return Object.keys(DIGIT_FIELDS).filter(id => { const el = document.getElementById(id); return el && root.contains(el) && digitMessage(id); });
+}
+function scrollToFirstError(stepNum) {
+    setTimeout(() => {
+        const el = document.querySelector(`#step-${stepNum}-content .error-field`) || document.getElementById(`step-${stepNum}-card`);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 450);
 }
 
 function toggleAccordion(targetStep) {
@@ -1140,7 +1227,7 @@ function toggleAccordion(targetStep) {
         if(!validation.isValid) { 
             markStepAsError(i); 
             openSpecificStep(i); 
-            showMsgModal("تنبيه", `يرجى إكمال البيانات الإلزامية في الخطوة ${i} أولاً.`);
+            showMsgModal("تنبيه", `يرجى إكمال البيانات الإلزامية في الخطوة ${i} أولاً (الخانات المحددة باللون الأحمر)، ثم اضغط «التالي».`);
             return; 
         } else {
             let badge = document.getElementById(`step-${i}-badge`); 
@@ -1155,6 +1242,7 @@ function openSpecificStep(stepNumber) {
         const ct = document.getElementById(`step-${i}-content`); if(ct) ct.classList.remove('open'); 
         const ic = document.getElementById(`step-${i}-icon`); if(ic) { const sv = ic.querySelector('svg'); if(sv) sv.classList.remove('rotate-180'); }
     }
+    const tgtCard = document.getElementById(`step-${stepNumber}-card`); if(tgtCard) tgtCard.classList.remove('locked-step', 'opacity-50'); // الخطوة المفتوحة لا تبقى مقفلة أبداً
     const tgtCt = document.getElementById(`step-${stepNumber}-content`); if(tgtCt) tgtCt.classList.add('open'); 
     const tgtIc = document.getElementById(`step-${stepNumber}-icon`); if(tgtIc) { const svg = tgtIc.querySelector('svg'); if(svg) svg.classList.add('rotate-180'); }
 }
@@ -1187,7 +1275,8 @@ function nextStep(currentStep) {
             errDiv.className = 'step-error-msg text-[10px] text-red-500 font-bold mt-2 text-center animate-pulse';
             stepContent.querySelector('.accordion-inner').appendChild(errDiv);
         }
-        errDiv.innerText = "يرجى تعبئة جميع الحقول المحددة باللون الأحمر للمتابعة.";
+        errDiv.innerText = validation.digitBad.length ? digitMessage(validation.digitBad[0]) : "يرجى تعبئة جميع الحقول المحددة باللون الأحمر للمتابعة.";
+        scrollToFirstError(currentStep);
         setTimeout(() => { if(errDiv) errDiv.remove(); }, 3000);
     }
 }
@@ -1195,10 +1284,11 @@ function nextStep(currentStep) {
 function openTermsModal() {
     try {
         const sve = document.getElementById('smartValidationError'); if(sve) sve.classList.add('hidden'); 
-        let firstInvalidStep = null;
-        
-        for(let i=1; i<=5; i++) { 
-            const validation = validateStep(i); 
+        let firstInvalidStep = null; let firstDigitMsg = '';
+
+        for(let i=1; i<=5; i++) {
+            const validation = validateStep(i);
+            if (!firstDigitMsg && validation.digitBad && validation.digitBad.length) firstDigitMsg = digitMessage(validation.digitBad[0]);
             if(!validation.isValid) { 
                 markStepAsError(i); 
                 if(!firstInvalidStep) { firstInvalidStep = i; } 
@@ -1211,12 +1301,11 @@ function openTermsModal() {
         if(firstInvalidStep) {
             const errBox = document.getElementById('smartValidationError');
             if(errBox) {
-                errBox.innerText = `يرجى إكمال الحقول الإجبارية في الخطوة ${firstInvalidStep}.`;
+                errBox.innerText = firstDigitMsg || `يرجى إكمال الحقول الإجبارية في الخطوة ${firstInvalidStep}.`;
                 errBox.classList.remove('hidden'); 
             }
-            openSpecificStep(firstInvalidStep); 
-            const cd = document.getElementById(`step-${firstInvalidStep}-card`); 
-            if(cd) cd.scrollIntoView({ behavior: 'smooth', block: 'center' }); 
+            openSpecificStep(firstInvalidStep);
+            scrollToFirstError(firstInvalidStep);
             return;
         }
         
@@ -1669,27 +1758,27 @@ function closeTermsModal() {
                 try {
                     const result = JSON.parse(text);
                     if (result.success && result.data && result.data.maleSkinColors && result.data.maleSkinColors.length >= 6) {
-                        dynamicDropdowns = result.data; 
-                        const kEl = document.getElementById('ksaCity'); const wEl = document.getElementById('worldCountry'); const eEl = document.getElementById('education');
-                        const currentKsaCity = kEl ? kEl.value : null; 
-                        const currentWorldCountry = wEl ? wEl.value : null; 
-                        const currentEdu = eEl ? eEl.value : null;
-                        populateSharedDropdowns(); 
-                        if(currentKsaCity) setVal('ksaCity', currentKsaCity); if(currentWorldCountry) setVal('worldCountry', currentWorldCountry); if(currentEdu) setVal('education', currentEdu);
-
-                        if (isMale !== null) {
-                            const nEl = document.getElementById('nationality'); const jEl = document.getElementById('jobStatus'); const mEl = document.getElementById('maritalStatus');
-                            let currNat = nEl ? nEl.value : null; let currJob = jEl ? jEl.value : null; let currMarital = mEl ? mEl.value : null; 
-                            let currMarriageType = isMale ? (document.getElementById('menMarriageType')?.value) : (document.getElementById('womenMarriageType')?.value); 
-                            let currSkin = document.querySelector('input[name="skinColor"]:checked')?.value;
-                            handleGenderChange(true); 
-                            if(currNat) setVal('nationality', currNat); if(currJob) setVal('jobStatus', currJob); if(currMarital) setVal('maritalStatus', currMarital);
-                            if(currMarriageType) { if(isMale) setVal('menMarriageType', currMarriageType); else setVal('womenMarriageType', currMarriageType); }
-                            if(currSkin) checkRad('skinColor', currSkin);
-                        }
+                        applyServerDropdowns(result.data);
                     }
                 } catch(e) {}
             } catch (e) {} finally { clearTimeout(timeoutId); }
+        }
+
+        // [2026-11-29] تُحدَّث القوائم ثم يعود كل ما اختاره المسجّل. وإن كانت قائمة منسدلة قيد الاستعمال يُنتظر حتى يتركها.
+        function applyServerDropdowns(data) {
+            const active = document.activeElement;
+            if (active && active.tagName === 'SELECT' && active.closest('#registrationForm')) {
+                let done = false;
+                const later = () => { if (done) return; done = true; active.removeEventListener('blur', later); active.removeEventListener('change', later); setTimeout(() => { if (document.activeElement === active) active.blur(); applyServerDropdowns(data); }, 0); };
+                active.addEventListener('blur', later); active.addEventListener('change', later);
+                return;
+            }
+            const snap = snapshotForm();
+            dynamicDropdowns = data;
+            restoringForm = true;
+            try { populateSharedDropdowns(); if (isMale !== null) handleGenderChange(true); }
+            finally { restoringForm = false; }
+            restoreForm(snap);
         }
 
         // 🟢 [2026-10-24] القوائم الثابتة (ليست في ورقة خيارات_القوائم) تُملأ من form_options.js لتطابق صفحة التسجيل الجماعي.
@@ -2042,8 +2131,10 @@ function closeTermsModal() {
                 return `<label class="smart-tag cursor-pointer shrink-0"><input type="checkbox" name="${isMyTag ? 'myInfoTags' : 'partnerTags'}" value="${cleanTag}"><div class="px-2 py-1 bg-white text-gray-700 text-[9px] font-bold rounded-full border border-gray-300 hover:border-blue-400 select-none shadow-sm transition-all flex items-center gap-1">${iconStr} ${cleanTag}</div></label>`;
             };
 
+            const keep = ['myInfoTags', 'partnerTags'].map(n => [n, Array.from(document.querySelectorAll(`input[name="${n}"]:checked`)).map(c => c.value)]);
             const myTagsC = document.getElementById('myTagsContainer'); if(myTagsC) myTagsC.innerHTML = myTags.map(tag => drawTag(tag, true)).join('');
             const ptTagsC = document.getElementById('partnerTagsContainer'); if(ptTagsC) ptTagsC.innerHTML = partnerTags.map(tag => drawTag(tag, false)).join('');
+            keep.forEach(([n, vals]) => document.querySelectorAll(`input[name="${n}"]`).forEach(cb => { if (vals.includes(cb.value)) cb.checked = true; }));
         }
 
 // 
@@ -2841,8 +2932,8 @@ function closeTermsModal() {
                     birthDate: `${getV('dobDay')}/${getV('dobMonth')}/${getV('dobYear')}|${getC('calType') === 'hijri' ? 'هجري' : 'ميلادي'}`,
                     gender: isMale ? "ذكر" : "أنثى", 
                     age: getV('age') || (document.getElementById('calculatedAgeVal') ? document.getElementById('calculatedAgeVal').innerText.replace(" سنة", "") : ""),
-                    nationality: getV('nationality'), originType: getC('tribalStatus'), roots: rootsVal, tribeName: getV('tribeName'), residence: resVal,
-                    maritalStatus: getV('maritalStatus'), childrenCount: getV('childrenCount') || "0", childrenStatus: getV('custodyStatus'),
+                    nationality: getV('nationality'), originType: getC('tribalStatus'), roots: rootsVal, tribeName: (document.getElementById('tribal_yes') || {}).checked ? getV('tribeName') : '', residence: resVal, // [2026-11-29] الخانة المخفية لا تُرسل
+                    maritalStatus: getV('maritalStatus'), childrenCount: getV('childrenCount') || "0", childrenStatus: document.getElementById('custodyDiv').classList.contains('hidden') ? '' : getV('custodyStatus'),
                     education: getV('education'), job: finalJob, height: getV('height'), weight: getV('weight'),
                     skinColor: getC('skinColor') || "غير محدد", marriageType: isMale ? getV('menMarriageType') : getV('womenMarriageType'),
                     // 🟢 [2026-10-25] الخيارات الخاصة تُرسل فقط إن كان نوع الزواج المختار خاصاً (إخفاء القائمة لا يلغي تأشير مربعاتها، فكانت تُحفظ مع "تقليدي")
