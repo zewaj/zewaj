@@ -3013,6 +3013,12 @@ function closeTermsModal() {
                     registeredUserData = result.data || {}; hasClickedWaToApprove = false; cachedProfiles = []; window.scrollTo({ top: 0, behavior: 'smooth' });
                     if(!isAdminMode) localStorage.removeItem(`draft_${verifiedFullPhone}`); 
                     if(result.refId && !isAdminMode) localStorage.setItem('active_profile_uid', String(result.refId)); // 🟢 هذا هو السطر الجديد
+                } else if (result.needLogin && !isAdminMode) {
+                    // [2026-11-29] كان العميل يعلق هنا: لا طريقة لإعادة الدخول من الصفحة. الآن تُحفظ المسودة كاملة ويُعاد لشاشة رمز التحقق،
+                    // وبعد الدخول بالرقم نفسه يُعرض عليه استعادة بياناته (checkAndRestoreDraft).
+                    saveDraft(); closeTermsModal();
+                    logout();
+                    showMsgModal("أعد تأكيد رقمك", "لحماية حسابك نحتاج تأكيد رقمك برمز واتساب مرة واحدة. بياناتك محفوظة: أدخل رقمك نفسه واطلب الرمز، ثم اختر «استعادة» لتكمل من حيث توقفت.");
                 } else { showMsgModal("ملاحظة من الخادم", result.message); }
             } catch(e) { 
                 console.error("Submit Error:", e);
