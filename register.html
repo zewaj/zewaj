@@ -2962,10 +2962,24 @@ function closeTermsModal() {
                 if(editInfoState) { reqBody.editInfo = editInfoState; if(isAdminMode) { reqBody.editInfo.isAdminBypass = true; reqBody.editInfo.adminToken = adminToken; } } 
                 else if (isAdminMode) { reqBody.adminBypass = { isAdminBypass: true, adminToken: adminToken }; }
 
-                const controller = new AbortController(); const timeoutId = setTimeout(() => controller.abort(), 20000); 
-
-                const res = await fetch(SCRIPT_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(reqBody), signal: controller.signal });
-                clearTimeout(timeoutId); const responseText = await res.text(); const result = JSON.parse(responseText);
+                // [2026-11-29] كان ينتظر 20 ث فقط والحفظ على الخادم يأخذ أطول، فيُقال للعميل "الشبكة ضعيفة" والملف محفوظ فعلاً، فيعيد ويتكرر الملف.
+                // الآن: انتظار حتى 90 ث مع رسالة طمأنة، وأي انقطاع أو رد غير مفهوم يُسأل بعده الخادم هل حُفظ قبل الحكم.
+                const knownRefIds = new Set((cachedProfiles || []).map(p => String(p.refId || '')));
+                const controller = new AbortController(); const timeoutId = setTimeout(() => controller.abort(), window.__saveTimeoutMs || 90000);
+                const slowNote = setTimeout(() => { btn.innerHTML = '<span class="text-[11px]">جاري الحفظ… قد يستغرق حتى دقيقة، لا تغلق الصفحة</span>'; }, 8000);
+                let result;
+                try {
+                    const res = await fetch(SCRIPT_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(reqBody), signal: controller.signal });
+                    const responseText = await res.text(); result = JSON.parse(responseText);
+                } catch (sendErr) {
+                    clearTimeout(timeoutId); clearTimeout(slowNote);
+                    if (editInfoState) throw sendErr; // التعديل: إعادة الإرسال لا تُنشئ ملفاً جديداً
+                    btn.innerHTML = '<span class="text-[11px]">نتأكد من حفظ طلبك…</span>';
+                    const landed = await findSavedNewProfile(payloadData.name, knownRefIds);
+                    if (!landed) throw sendErr;
+                    result = { success: true, refId: landed.refId, data: {}, verifiedAfterDelay: true };
+                }
+                clearTimeout(timeoutId); clearTimeout(slowNote);
 
                 if(result.success) {
                     if (!editInfoState) { try { localStorage.removeItem('ref_by'); } catch (e) {} } // الإحالة سُجّلت مع الملف
@@ -2976,7 +2990,8 @@ function closeTermsModal() {
                         // (updateRegistration) يبقى يدوياً دائماً بقرار صاحب المشروع، فلا نتحقق من waAutoSent إلا
                         // للتسجيل الجديد. لا نُرسل مرتين أبداً: إن نجح الإرسال الآلي لا يظهر زر الإرسال اليدوي إطلاقاً.
                         const isNewRegistration = !editInfoState;
-                        const wasAutoSent = isNewRegistration && result.data && result.data.waAutoSent === true;
+                        // بعد التحقق المتأخر لا نعرف نتيجة الإرسال الآلي، والملف يظهر للإدارة في قائمة الجدد على كل حال، فلا نطلب إرسالاً يدوياً
+                        const wasAutoSent = isNewRegistration && ((result.data && result.data.waAutoSent === true) || result.verifiedAfterDelay === true);
                         const autoState = document.getElementById('faAutoSentState');
                         const manualState = document.getElementById('faManualSendState');
                         const manualWarning = document.getElementById('faManualWarningText');
@@ -3000,9 +3015,27 @@ function closeTermsModal() {
                     if(result.refId && !isAdminMode) localStorage.setItem('active_profile_uid', String(result.refId)); // 🟢 هذا هو السطر الجديد
                 } else { showMsgModal("ملاحظة من الخادم", result.message); }
             } catch(e) { 
-                if(e.name === 'AbortError') { showMsgModal("تنبيه أمان (ضعف الشبكة) ⚠️", "شبكة الإنترنت لديك ضعيفة جداً. يرجى إغلاق هذه النافذة والتحقق من (لوحة العائلة) بعد قليل للتأكد."); } 
-                else { showMsgModal("خطأ تقني", "حدث خطأ أثناء الاتصال أو معالجة البيانات، يرجى المحاولة مرة أخرى."); console.error("Submit Error:", e); }
+                console.error("Submit Error:", e);
+                if (editInfoState) showMsgModal("تأخر الرد", "لم يصل رد الخادم. قد يكون التعديل حُفظ؛ افتح لوحة العائلة بعد قليل للتأكد قبل إعادة المحاولة.");
+                else showMsgModal("لم يُحفظ الطلب", "تأكدنا من الخادم ولم نجد طلبك محفوظاً (غالباً بسبب انقطاع الاتصال أو ازدحام الخادم). بياناتك ما زالت في النموذج، فاضغط «أتعهد وأعتمد» مرة أخرى.");
             } finally { btn.innerHTML = originalText; btn.disabled = false; btn.classList.remove('opacity-75', 'cursor-not-allowed'); }
+        }
+
+        // [2026-11-29] بعد انقطاع الرد: هل ظهر ملف جديد بنفس الاسم لم يكن موجوداً قبل الإرسال؟ (3 محاولات خلال نحو 30 ث)
+        async function findSavedNewProfile(name, knownRefIds) {
+            for (let attempt = 0; attempt < 3; attempt++) {
+                await new Promise(r => setTimeout(r, attempt === 0 ? 4000 : 9000));
+                try {
+                    const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 30000);
+                    const res = await fetch(SCRIPT_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "getUserProfiles", phone: verifiedFullPhone }), signal: ctrl.signal });
+                    clearTimeout(t);
+                    const j = JSON.parse(await res.text());
+                    const list = (j && j.success && (j.profiles || j.data)) || [];
+                    const hit = list.find(p => String(p.name || '').trim() === String(name || '').trim() && !knownRefIds.has(String(p.refId || '')));
+                    if (hit) return hit;
+                } catch (e) {}
+            }
+            return null;
         }
 
         async function finishRegistrationFlow() {
