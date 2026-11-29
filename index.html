@@ -1929,6 +1929,7 @@
 
         function loadIframe(url) {
             closeLoginModal();
+            if (window.AbuTour) window.AbuTour.stop(); // [2026-11-29] جولة الرئيسية لا تبقى فوق صفحة أخرى
             const isLogged = !!safeLS('verified_user_phone');
             if ((url.includes('smart.html') || url.includes('activity.html') || url.includes('contact.html')) && !isLogged) {
                 window.currentActivePage = url;
@@ -3321,7 +3322,7 @@
         @keyframes tourFabPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.08); } }
     </style>
     <button id="tourHelpFab" type="button" aria-label="شرح استخدام الموقع" title="شرح استخدام الموقع" onclick="startHomeTour(true)">؟</button>
-    <script src="tour.js?v=1"></script>
+    <script src="tour.js?v=2"></script>
     <script>
         // الجولة تُعرض تلقائياً مرة واحدة فقط للزائر الجديد (أو من لم يكمل ملفه)، ويعيدها زر ؟ في أي وقت.
         function startHomeTour(force) {

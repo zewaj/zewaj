@@ -49,6 +49,17 @@
         var cs = getComputedStyle(el);
         return cs.display !== 'none' && cs.visibility !== 'hidden';
     }
+    // العنصر القابل للضغط داخل الجزء المضاء عند موضع اللمسة (null إن كانت خارجه أو على مساحة لا تُضغط)
+    function litControlAt(target, x, y) {
+        var root = document.getElementById('abuTourRoot');
+        if (!root || !visible(target)) return null;
+        root.style.display = 'none';
+        var under = document.elementFromPoint(x, y);
+        root.style.display = '';
+        if (!under || !target.contains(under)) return null;
+        var control = under.closest('button,a[href],input,select,textarea,label,[onclick]');
+        return control && target.contains(control) ? control : null;
+    }
     function seen(key) { try { return localStorage.getItem(key) === '1'; } catch (e) { return false; } }
     function mark(key) { try { localStorage.setItem(key, '1'); } catch (e) {} }
     function unmark(key) { try { localStorage.removeItem(key); } catch (e) {} }
@@ -80,7 +91,17 @@
         bub.setAttribute('role', 'dialog');
         root.appendChild(hole); root.appendChild(bub);
         document.body.appendChild(root);
-        root.addEventListener('click', function (e) { e.stopPropagation(); });
+        // [2026-11-29] الضغط على الزر المضاء نفسه يُنهي الجولة وينفّذ الزر (الفقاعة تقول "اضغط هذا الزر"). بقية الشاشة تبقى محجوبة.
+        root.addEventListener('click', function (e) {
+            e.stopPropagation();
+            // composedPath لا contains: ضغطة "التالي" تعيد بناء أزرار الفقاعة قبل وصول الحدث إلى هنا
+            if (e.composedPath().indexOf(bub) !== -1) return;
+            var hit = litControlAt(resolve(steps[st.idx].target), e.clientX, e.clientY);
+            if (!hit) return;
+            end(false);
+            if (/^(INPUT|TEXTAREA|SELECT)$/.test(hit.tagName) && !/^(radio|checkbox|button|submit)$/.test(hit.type)) hit.focus();
+            else hit.click();
+        });
 
         var st = { idx: 0, steps: steps, opts: opts, root: root };
         cur = st;
