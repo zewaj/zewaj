@@ -1712,6 +1712,18 @@
                 `;
             }
 
+            // [2026-12-04] الطلب بانتظار سداد الرجل: إغلاق لعدم السداد، وتُعوَّض المرأة إن كانت هي من بادرت بالطلب
+            let st = (req && req.status) || '';
+            if (!isAcquaintancePhase && (st.includes('بانتظار الدفع') || st.includes('موافقة تبادل'))) {
+                let womanStarted = (req.requesterGender || '').includes('أنثى');
+                closeOptionsHtml += `
+                <button onclick="executeAdminAction(document.getElementById('closeChatReqId').value, 'closeChat', 'عدم سداد')" class="w-full flex flex-col items-center justify-center p-3.5 rounded-xl border-2 border-orange-300 bg-white hover:bg-orange-50 transition-all text-orange-700 shadow-sm gap-1.5 group mb-2">
+                    <span class="font-extrabold text-sm group-hover:scale-105 transition-transform">💸 الرجل لم يسدد الرسوم</span>
+                    <span class="text-[10px] text-slate-500 font-bold">${womanStarted ? 'يُغلق الطلب وتُعاد للمرأة نقاط طلبها كاملة تعويضاً لها، وتصلها رسالة واتساب بذلك.' : 'يُغلق الطلب. الرجل هو من بادر فلم تدفع المرأة نقاطاً، فلا تعويض.'}</span>
+                </button>
+                `;
+            }
+
             closeOptionsHtml += `
                 <button onclick="executeAdminAction(document.getElementById('closeChatReqId').value, 'closeChat', 'تم الزواج')" class="w-full flex flex-col items-center justify-center p-3.5 rounded-xl border-2 border-emerald-200 bg-white hover:bg-emerald-50 transition-all text-emerald-700 shadow-sm gap-1.5 group mb-2">
                     <span class="font-extrabold text-sm group-hover:scale-105 transition-transform">2. تم الزواج بفضل الله 💍</span>
@@ -1940,6 +1952,9 @@
                 } else if (chosenReason === 'حذف الملف') {
                     adminMessage = "[مغلق] تم إغلاق الطلب لحذف ملف الطرف الآخر (أو لعدم تجاوبه).";
                     newStatus = "مغلق - ملغى (حذف الملف نهائياً)"; 
+                } else if (chosenReason === 'عدم سداد') {
+                    adminMessage = "[مغلق] تم إغلاق الطلب لعدم سداد الرجل رسوم التواصل.";
+                    newStatus = "مغلق - ملغى (عدم سداد الرسوم)";
                 } else if (chosenReason === 'إنهاء التعارف لعدم التوفيق') {
                     adminMessage = "[مغلق] تم إنهاء مرحلة التعارف لعدم التوفيق بين الطرفين، وإخلاء المساحة لفرص أخرى.";
                     newStatus = "مغلق - تم إنهاء التعارف لعدم التوفيق"; 
