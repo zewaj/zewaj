@@ -2116,23 +2116,27 @@
         }
         function closeLowBalanceNudge() { const n = document.getElementById('lowBalanceNudge'); if (n) n.classList.add('hidden'); }
 
-        // 🟢 [2026-11-14] تحميل مسبق لصفحة الباقات في الخلفية: يكتب نسخة `pkg_page_<refId>` (نفس صيغة packages.html) فتظهر الباقات فوراً
-        // عند أول ضغطة على 💎. مرة كل 3 ساعات لكل ملف كحد أدنى، بلا مزاحمة (تُؤجَّل إن كانت الصفحة مخفية)، وأي فشل صامت.
+        // 🟢 [2026-11-14 / 2026-12-04] تحميل مسبق لصفحة الباقات في الخلفية: يحفظ كتالوج الباقات والأسعار العام فقط (pkg_catalog_v1_<النوع>،
+        // نفس صيغة packages.html) فتظهر الباقات فوراً عند أول ضغطة على 💎؛ رصيد العميل وطلباته تجلبها الصفحة بنفسها عند فتحها
+        // (لا يُحفظ على الجهاز أي رقم شخصي يظهر قديماً). طلب خفيف من كاش الخادم، مرة كل 3 ساعات كحد أدنى، وأي فشل صامت.
         async function prefetchPackagesCache() {
             try {
                 if (window.__pkgPrefetching || document.hidden) return;
-                const phone = localStorage.getItem('verified_user_phone');
-                const refId = localStorage.getItem('active_profile_refid');
-                if (!phone || !refId || refId === 'null') return;
-                const key = 'pkg_page_' + refId;
+                const gRaw = localStorage.getItem('verified_user_gender') || '', mType = localStorage.getItem('verified_user_mType') || '';
+                const g = /أنثى|نساء|بنت/.test(gRaw) ? 'أنثى' : (/ذكر|رجل|رجال/.test(gRaw) ? 'ذكر' : '');
+                if (!g) return;
+                const cls = (g === 'أنثى' ? 'f' : 'm') + (/خاص|ظروف|اشتراطات|مسيار/.test(mType) ? 's' : 'r');
+                const key = 'pkg_catalog_v1_' + cls;
                 let old = null; try { old = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) {}
                 if (old && old.v === 1 && Date.now() - (old.at || 0) < 3 * 3600 * 1000) return;
                 window.__pkgPrefetching = true;
                 const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 60000);
-                const res = await fetch(SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'getUserPackages', phone: phone, refId: refId }), signal: ctrl.signal });
+                const res = await fetch(SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'getPackagesCatalog', gender: g, mType: mType }), signal: ctrl.signal });
                 clearTimeout(t);
                 const j = JSON.parse(await res.text());
-                if (j && j.success === true && !j.guest) localStorage.setItem(key, JSON.stringify({ v: 1, at: Date.now(), data: j }));
+                if (j && j.success === true && j.catalog) localStorage.setItem(key, JSON.stringify({ v: 1, at: Date.now(), data: j }));
+                // النسخة القديمة كانت تحفظ رد العميل الكامل (رصيد وطلبات) بهذا المفتاح؛ لم تعد تُقرأ
+                const refId = localStorage.getItem('active_profile_refid'); if (refId) localStorage.removeItem('pkg_page_' + refId);
             } catch (e) {} finally { window.__pkgPrefetching = false; }
         }
 

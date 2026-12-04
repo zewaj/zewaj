@@ -116,13 +116,26 @@
 
         function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
-        async function postJson(payload) {
+        // [2026-12-04] المهلة كانت 30 ث، وجلب باقات العميل المسجّل يتجاوزها حين يزدحم الخادم، فيظهر خطأ المتصفح الإنجليزي
+        // "signal is aborted without reason". الآن مهلة أطول، وكل فشل يُترجم لرسالة عربية واضحة (friendlyError).
+        async function postJson(payload, timeoutMs) {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 30000);
+            const timeoutId = setTimeout(() => controller.abort(), timeoutMs || 60000);
+            let text;
             try {
                 const res = await fetch(SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload), signal: controller.signal });
-                return JSON.parse(await res.text());
+                text = await res.text();
+            } catch (e) {
+                const err = new Error(e && e.name === 'AbortError' ? 'timeout' : 'network'); err.kind = err.message; throw err;
             } finally { clearTimeout(timeoutId); }
+            try { return JSON.parse(text); }
+            catch (e) { const err = new Error('busy'); err.kind = 'busy'; throw err; } // صفحة HTML من Google = امتلاء مقاعد التنفيذ
+        }
+        function friendlyError(e, fallback) {
+            const k = e && e.kind;
+            if (k === 'timeout' || k === 'busy') return 'الخادم مشغول الآن ويتأخر في الرد. انتظر لحظات ثم اضغط «إعادة المحاولة».';
+            if (k === 'network') return 'تعذر الاتصال بالإنترنت. تأكد من الشبكة ثم اضغط «إعادة المحاولة».';
+            return (e && e.message) || fallback;
         }
 
         function showToast(msg) {
@@ -135,20 +148,31 @@
 // ✂️ ---------- [ القسم رقم 5 ]: جافاسكريبت - رسم الصفحة ---------- ✂️
 // 🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥
 
-        // 🟢 [2026-11-14] نسخة الصفحة المحفوظة على الجهاز (مفتاحها بالملف أو بجنس الزائر). تكتبها هذه الصفحة بعد كل جلب ناجح،
-        // وتكتبها القشرة index.html بالتحميل المسبق بعد المزامنة (prefetchPackagesCache) فتكون جاهزة قبل أن يضغط العميل شارة 💎.
-        const PKG_CACHE_VER = 1, PKG_CACHE_MAX_AGE = 7 * 24 * 3600 * 1000;
-        function pkgCacheKey() { return isGuest ? ('pkg_page_guest_' + (guestGender === 'أنثى' ? 'f' : 'm')) : ('pkg_page_' + refIdParam); }
-        function readPkgCache() {
+        // 🟢 [2026-12-04] الصفحة على مرحلتين: (1) كتالوج الباقات والأسعار (عام، بلا بيانات شخصية) يظهر فوراً من ذاكرة الجهاز أو من
+        // getPackagesCatalog (جاهز في كاش الخادم)، (2) رصيد العميل وطلباته وتقدّم الإحالة والحظر من getUserPackages (بطيء) تظهر مكانها
+        // شاشة تحميل حتى تصل. لا يُعرض أي رقم شخصي قديم أو صفر قبل وصوله. الجهاز يحفظ الكتالوج فقط (pkg_catalog_v1_<النوع>).
+        const PKG_CAT_VER = 1, PKG_CAT_MAX_AGE = 7 * 24 * 3600 * 1000;
+        // نوع الكتالوج: m/f × r (عادي) / s (اشتراطات/ظروف خاصة/مسيار) — نفس pkgCatalogClass_ في الخادم
+        function myGender() { const g = isGuest ? guestGender : safeStorage('verified_user_gender'); return /أنثى|نساء|بنت/.test(g) ? 'أنثى' : (/ذكر|رجل|رجال/.test(g) ? 'ذكر' : ''); }
+        function myMType() { return isGuest ? '' : safeStorage('verified_user_mType'); }
+        function catalogClass() { const g = myGender(); if (!g) return ''; return (g === 'أنثى' ? 'f' : 'm') + (/خاص|ظروف|اشتراطات|مسيار/.test(myMType()) ? 's' : 'r'); }
+        function readCatalogCache(cls) {
             try {
-                const o = JSON.parse(localStorage.getItem(pkgCacheKey()) || 'null');
-                if (!o || o.v !== PKG_CACHE_VER || !o.data || o.data.success !== true || Date.now() - (o.at || 0) > PKG_CACHE_MAX_AGE) return null;
-                if (!isGuest && o.data.guest) return null;
+                const o = JSON.parse(localStorage.getItem('pkg_catalog_v1_' + cls) || 'null');
+                if (!o || o.v !== PKG_CAT_VER || !o.data || o.data.success !== true || Date.now() - (o.at || 0) > PKG_CAT_MAX_AGE) return null;
                 return o.data;
             } catch (e) { return null; }
         }
-        function writePkgCache(data) { try { localStorage.setItem(pkgCacheKey(), JSON.stringify({ v: PKG_CACHE_VER, at: Date.now(), data: data })); } catch (e) {} }
-        let unconfirmedPrices = false; // true ما دام المعروض نسخة محفوظة لم يؤكدها الخادم بعد
+        function writeCatalogCache(cls, data) { try { localStorage.setItem('pkg_catalog_v1_' + cls, JSON.stringify({ v: PKG_CAT_VER, at: Date.now(), data: data })); } catch (e) {} }
+        function pkgSig(d) { return JSON.stringify(((d && d.packages) || []).map(p => [p.id, p.name, p.price, p.points, p.external, p.stars, p.adMonths, !!p.recommended, !!p.other])); }
+        function priceSig(d) { return JSON.stringify(((d && d.packages) || []).map(p => [p.id, p.price])); }
+
+        let catalogData = null;      // الباقات والأسعار (عامة)
+        let personalData = null;     // رد getUserPackages (رصيد/طلبات/إحالة/حظر) للمسجّل
+        let personalState = 'idle';  // idle | loading | retrying | ok | failed
+        let personalError = '';
+        let shownSig = '';           // توقيع الباقات المرسومة الآن (لا نعيد الرسم إن لم تتغير)
+        let unconfirmedPrices = false; // true ما دام المعروض كتالوجاً محفوظاً على الجهاز لم يؤكده الخادم بعد
         function setRefreshNote(state) {
             let n = document.getElementById('refreshNote');
             if (!n) {
@@ -217,26 +241,28 @@
                 return;
             }
             // [2026-11-14] جاء من تنبيه الرصيد المنخفض في القشرة: نذكّره برصيده ونهوّن عليه الخطوات
+            const haveWallet = personalState === 'ok' && pageData && pageData.wallet;
             if (openReason === 'lowbalance' && !isGuest) {
-                const lb = pageData && pageData.wallet ? (pageData.wallet.balance || 0) : (parseInt(safeStorage('cached_wallet_balance')) || 0);
+                const lb = haveWallet ? (pageData.wallet.balance || 0) : null;
                 box.innerHTML = `
                 <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 mb-3 text-center">
-                    <p class="text-xs font-black text-amber-800">رصيدك الحالي ${esc(lb)} نقطة فقط 💎</p>
+                    <p class="text-xs font-black text-amber-800">${lb === null ? 'رصيدك منخفض 💎' : `رصيدك الحالي ${esc(lb)} نقطة فقط 💎`}</p>
                     <p class="text-[11px] font-bold text-amber-700 mt-1">يمكنك الحصول على نقاط مجاناً بدعوة من تعرف (البطاقة الخضراء أدناه)، أو اختيار باقة تُضاف نقاطها فوق رصيدك. وعند الانتهاء أغلق النافذة بزر ✕ وأكمل من حيث كنت.</p>
                 </div>`;
                 return;
             }
             if (openReason !== 'nobalance' || isGuest) { box.innerHTML = ''; return; }
-            const bal = pageData && pageData.wallet ? (pageData.wallet.balance || 0) : (parseInt(safeStorage('cached_wallet_balance')) || 0);
+            const bal = haveWallet ? (pageData.wallet.balance || 0) : null;
             box.innerHTML = `
                 <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3 mb-3 text-center">
-                    <p class="text-xs font-black text-rose-700">رصيدك (${esc(bal)}) لا يكفي لإتمام طلبك${needPoints ? ` — يحتاج ${esc(needPoints)} نقطة` : ''}.</p>
+                    <p class="text-xs font-black text-rose-700">رصيدك${bal === null ? '' : ` (${esc(bal)})`} لا يكفي لإتمام طلبك${needPoints ? ` — يحتاج ${esc(needPoints)} نقطة` : ''}.</p>
                     <p class="text-[11px] font-bold text-rose-600 mt-1">اختر باقة وتُضاف نقاطها لرصيدك بعد تأكيد السداد، ثم أغلق هذه النافذة وأكمل طلبك من حيث توقفت.</p>
                 </div>`;
         }
 
         function renderStatus() {
-            if (pageData.guest) { document.getElementById('statusBox').innerHTML = ''; return; }
+            if (isGuest || (pageData && pageData.guest)) { document.getElementById('statusBox').innerHTML = ''; return; }
+            if (personalState !== 'ok') { document.getElementById('statusBox').innerHTML = personalPlaceholderHtml(); return; }
             const w = pageData.wallet || {};
             const isMale = pageData.gender === 'ذكر';
             document.getElementById('statusBox').innerHTML = `
@@ -246,7 +272,26 @@
                 </div>`;
         }
 
+        // ما يظهر مكان الرصيد حتى تصل بيانات العميل: هيكل رمادي متحرك (بلا أي رقم)، أو رسالة فشل بزر إعادة المحاولة
+        function personalPlaceholderHtml() {
+            if (personalState === 'failed') return `
+                <div class="bg-white border border-rose-100 rounded-2xl p-3 shadow-sm mb-3 text-center">
+                    <p class="text-[11px] font-black text-rose-600">${esc(personalError || 'تعذر تحميل رصيدك الآن.')}</p>
+                    <p class="text-[10px] font-bold text-slate-500 mt-1">الباقات أدناه متاحة للاشتراك الآن.</p>
+                    <button type="button" onclick="loadPersonal(0)" class="mt-2 px-4 py-1.5 rounded-xl bg-slate-800 text-white text-[11px] font-black">إعادة تحميل رصيدي</button>
+                </div>`;
+            return `
+                <div class="bg-white border border-indigo-100 rounded-2xl p-3 shadow-sm mb-3 text-center">
+                    <div class="flex items-center justify-around animate-pulse">
+                        <div class="flex flex-col items-center gap-1.5"><div class="h-2.5 w-16 rounded bg-slate-200"></div><div class="h-5 w-12 rounded bg-indigo-100"></div></div>
+                        ${myGender() === 'ذكر' ? '<div class="flex flex-col items-center gap-1.5"><div class="h-2.5 w-20 rounded bg-slate-200"></div><div class="h-5 w-8 rounded bg-emerald-100"></div></div>' : ''}
+                    </div>
+                    <p class="text-[10px] font-bold text-slate-400 mt-2"><span class="inline-block spin">⏳</span> ${personalState === 'retrying' ? 'الخادم مشغول، نعيد المحاولة لتحميل رصيدك…' : 'جاري تحميل رصيدك وطلباتك…'}</p>
+                </div>`;
+        }
+
         function renderPending() {
+            if (isGuest || personalState !== 'ok') { document.getElementById('pendingBox').innerHTML = ''; return; }
             const list = pageData.pending || [];
             const box = document.getElementById('pendingBox');
             if (!list.length) { box.innerHTML = ''; return; }
@@ -329,7 +374,11 @@
             const rule = hasReg
                 ?'<p class="text-[10px] text-slate-500 font-bold mt-1">ملاحظة: الرجل غير السعودي يُحتسب باشتراكه في باقة فقط.</p>' : '';
             let state = '';
-            if (!isGuest) {
+            if (!isGuest && personalState !== 'ok') {
+                state = personalState === 'failed'
+                    ? '<p class="text-[10px] text-slate-500 font-bold mb-2">تعذر تحميل تقدّمك الآن، ورابطك يعمل كالمعتاد.</p>'
+                    : '<p class="text-[10px] text-slate-400 font-bold mb-2"><span class="inline-block spin">⏳</span> جاري تحميل تقدّمك…</p>';
+            } else if (!isGuest) {
                 if (rf.rewardPending) {
                     state = '<div class="bg-amber-50 border border-amber-200 rounded-xl p-2 text-center text-[11px] font-black text-amber-800 mb-2">🎉 استحققت الباقة المجانية، وهي بانتظار تفعيل الوسيط وتصلك رسالة تأكيد.</div>';
                 } else {
@@ -351,7 +400,7 @@
             box.innerHTML = `
                 <div class="bg-emerald-50 border border-emerald-200 rounded-2xl shadow-sm mb-3 fade-in overflow-hidden">
                     <button type="button" onclick="toggleReferral()" class="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-right">
-                        <span class="text-sm font-black text-emerald-800">🎁 احصل على <span class="text-emerald-600">الباقة المجانية</span>${rf.rewardPending ? ' <span class="text-[10px] bg-amber-100 text-amber-800 rounded-full px-2 py-0.5 mr-1">استحققتها 🎉</span>' : ''}</span>
+                        <span class="text-sm font-black text-emerald-800">🎁 احصل على <span class="text-emerald-600">الباقة المجانية</span>${(rf.rewardPending && (isGuest || personalState === 'ok')) ? ' <span class="text-[10px] bg-amber-100 text-amber-800 rounded-full px-2 py-0.5 mr-1">استحققتها 🎉</span>' : ''}</span>
                         <span id="refChev" class="text-emerald-600 text-xs transition-transform ${referralOpen ? 'rotate-180' : ''}">▼</span>
                     </button>
                     <div id="refBody" class="px-4 pb-4 ${referralOpen ? '' : 'hidden'}">
@@ -456,7 +505,7 @@
 // ✂️ ---------- [ القسم رقم 6 ]: جافاسكريبت - الاشتراك والتشغيل ---------- ✂️
 // 🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥
         function askSubscribe(packageId) {
-            const p = (pageData.packages || []).find(x => x.id === packageId);
+            const p = ((pageData && pageData.packages) || []).find(x => x.id === packageId);
             if (!p || isSubmitting) return;
             if (unconfirmedPrices) { showToast('لحظة، نتأكد من آخر الأسعار…'); return; }
             selectedPackageId = packageId;
@@ -474,7 +523,7 @@
             const btn = document.getElementById('confirmBtn');
             const original = btn.innerText; btn.innerText = 'جاري الإرسال...'; btn.disabled = true;
             try {
-                const res = await postJson({ action: 'requestPackage', phone: phoneParam, refId: refIdParam, packageId: selectedPackageId });
+                const res = await postJson({ action: 'requestPackage', phone: phoneParam, refId: refIdParam, packageId: selectedPackageId }, 75000);
                 closeConfirm();
                 if (!res || res.success !== true) { showToast((res && (res.error || res.message)) || 'تعذر تسجيل الطلب.'); return; }
                 document.getElementById('doneText').innerText = res.message || 'تم تسجيل طلبك.';
@@ -483,8 +532,80 @@
                 loadPage(true);
             } catch (e) {
                 closeConfirm();
-                showToast('تعذر الاتصال بالخادم، تحقق من الإنترنت وحاول مرة أخرى.');
+                // انقطاع الرد لا يعني أن الطلب لم يُسجَّل؛ إعادة الطلب لنفس الباقة لا تُنشئ طلباً ثانياً (الخادم يعيد الطلب القائم)
+                showToast(e && (e.kind === 'timeout' || e.kind === 'busy') ? 'تأخر رد الخادم، وقد يكون طلبك سُجّل. اضغط اشتراك مرة أخرى بعد لحظات ولن يتكرر الطلب.' : 'تعذر الاتصال بالخادم، تحقق من الإنترنت وحاول مرة أخرى.');
             } finally { isSubmitting = false; btn.innerText = original; btn.disabled = false; }
+        }
+
+        function renderAll() {
+            renderReason(); renderStatus(); renderPending(); renderReferral(); renderInfo();
+            const sig = pkgSig(pageData);
+            if (sig !== shownSig) { renderPackages(); shownSig = sig; }
+            if (openReason === 'free' && !window.__freeScrolled && document.getElementById('referralBox').firstElementChild) { window.__freeScrolled = true; document.getElementById('referralBox').scrollIntoView({ block: 'start' }); }
+        }
+        // البيانات المعروضة: رد العميل الكامل إن وصل (هو المرجع)، وإلا الكتالوج العام
+        function syncPageData() { pageData = (personalState === 'ok' && personalData) ? personalData : catalogData; }
+
+        function showPackagesLoading() {
+            shownSig = '';
+            document.getElementById('packagesList').innerHTML = '<p class="text-center text-sm text-slate-400 font-bold py-10"><span class="inline-block spin">⏳</span> جاري تحميل الباقات...<span id="pkgSlowNote" class="block mt-2 text-[11px] text-slate-400"></span></p>';
+            clearTimeout(window.__pkgSlowTimer);
+            window.__pkgSlowTimer = setTimeout(() => { const n = document.getElementById('pkgSlowNote'); if (n) n.innerText = 'الخادم أبطأ من المعتاد الآن، لحظات من فضلك…'; }, 12000);
+        }
+        function showPackagesError(e) {
+            clearTimeout(window.__pkgSlowTimer); shownSig = '';
+            document.getElementById('packagesList').innerHTML = `<p class="text-center text-sm text-rose-600 font-bold py-10 px-4">${esc(friendlyError(e, 'تعذر تحميل الباقات'))}<br><button type="button" onclick="loadPage()" class="mt-3 px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-black">إعادة المحاولة</button></p>`;
+        }
+
+        // (2) بيانات العميل: تُعاد المحاولة تلقائياً مرتين عند بطء/انشغال الخادم (بعد 4 ث ثم 8 ث)، ثم زر إعادة التحميل
+        async function loadPersonal(attempt) {
+            if (isGuest) return;
+            const run = window.__personalRun = (window.__personalRun || 0) + 1;
+            personalState = attempt > 0 ? 'retrying' : 'loading'; personalError = '';
+            if (!personalData) { renderStatus(); renderReferral(); }
+            try {
+                const res = await postJson({ action: 'getUserPackages', phone: phoneParam, refId: refIdParam }, 90000);
+                if (run !== window.__personalRun) return;
+                if (!res || res.success !== true) { const er = new Error((res && (res.error || res.message)) || 'تعذر تحميل رصيدك.'); er.kind = 'server'; throw er; }
+                const hadCatalog = !!catalogData && shownSig !== '';
+                const oldPrices = priceSig(pageData);
+                personalData = res; personalState = 'ok';
+                unconfirmedPrices = false; setRefreshNote('');
+                clearTimeout(window.__pkgSlowTimer);
+                syncPageData(); renderAll();
+                if (hadCatalog && priceSig(res) !== oldPrices) showToast('تم تحديث الباقات والأسعار ✅');
+            } catch (e) {
+                if (run !== window.__personalRun) return;
+                if (attempt < 2 && e && e.kind !== 'server') { personalState = 'retrying'; renderStatus(); renderReferral(); setTimeout(() => { if (run === window.__personalRun) loadPersonal(attempt + 1); }, 4000 * (attempt + 1)); return; }
+                personalState = 'failed';
+                personalError = e && e.kind === 'server' ? (e.message || 'تعذر تحميل رصيدك.') : friendlyError(e, 'تعذر تحميل رصيدك الآن.');
+                syncPageData();
+                if (pageData) renderAll();
+                else { showPackagesError(e); document.getElementById('statusBox').innerHTML = ''; document.getElementById('referralBox').innerHTML = ''; } // لا كتالوج ولا بيانات: خطأ واحد مكان الباقات وزره يعيد تحميل الكل
+            }
+        }
+
+        // (1) الكتالوج العام: من ذاكرة الجهاز فوراً، ثم تأكيده من الخادم. خادم قديم بلا getPackagesCatalog: الزائر يرجع للطلب القديم، والمسجّل ينتظر بياناته.
+        async function loadCatalog(cls, showLoading) {
+            try {
+                const req = { action: 'getPackagesCatalog', gender: myGender(), mType: myMType() };
+                let res = await postJson(req, 60000);
+                if (res && res.success === true && !res.catalog && isGuest) res = null;
+                if ((!res || res.success !== true || !res.catalog) && isGuest) res = await postJson({ action: 'getUserPackages', guestGender: guestGender }, 90000);
+                if (!res || res.success !== true) { if (!isGuest) return; const er = new Error((res && (res.error || res.message)) || 'تعذر تحميل الباقات'); er.kind = 'server'; throw er; }
+                if (!isGuest && !res.catalog) return;
+                writeCatalogCache(cls, res);
+                if (personalState === 'ok') return; // بيانات العميل الكاملة وصلت قبله وهي المرجع
+                const changedPrices = !!catalogData && priceSig(res) !== priceSig(catalogData);
+                catalogData = res; unconfirmedPrices = false; setRefreshNote('');
+                clearTimeout(window.__pkgSlowTimer);
+                syncPageData(); renderAll();
+                if (changedPrices) showToast('تم تحديث الباقات والأسعار ✅');
+            } catch (e) {
+                if (personalState === 'ok') return;
+                if (catalogData) { unconfirmedPrices = false; setRefreshNote('failed'); return; } // نُبقي الكتالوج المحفوظ ظاهراً
+                if (isGuest || personalState === 'failed') showPackagesError(e); // المسجّل: ننتظر بياناته فهي تحمل الباقات أيضاً
+            }
         }
 
         async function loadPage(silent) {
@@ -495,39 +616,21 @@
                 document.getElementById('packagesList').innerHTML = '<p class="text-center text-sm text-slate-500 font-bold py-8">اختر باقات الرجال أو باقات النساء لعرضها.</p>';
                 return;
             }
-            // [2026-11-14] ظهور فوري: آخر نسخة محفوظة على الجهاز (من زيارة سابقة أو من التحميل المسبق في القشرة) تُرسم في الحال،
-            // ثم يُجلب الجديد من الخادم بصمت ويُستبدل المعروض إن اختلف (أسعار/باقات/رصيد). الاشتراك يُحجب لحظات حتى يصل التأكيد.
-            let shownFromCache = false;
-            if (!silent && !pageData) {
-                const c = readPkgCache();
-                if (c) {
-                    pageData = c;
-                    shownFromCache = true; unconfirmedPrices = true;
-                    renderReason(); renderStatus(); renderPending(); renderReferral(); renderPackages(); renderInfo();
-                    setRefreshNote('loading');
-                    if (openReason === 'free' && !window.__freeScrolled && document.getElementById('referralBox').firstElementChild) { window.__freeScrolled = true; document.getElementById('referralBox').scrollIntoView({ block: 'start' }); }
-                }
+            // تحديث صامت بعد الاشتراك: بيانات العميل فقط
+            if (silent) { if (!isGuest) loadPersonal(0); return; }
+            const cls = catalogClass();
+            catalogData = cls ? readCatalogCache(cls) : null;
+            if (isGuest) { personalData = null; personalState = 'idle'; }
+            syncPageData();
+            if (catalogData) { unconfirmedPrices = true; shownSig = ''; renderAll(); setRefreshNote('loading'); }
+            else {
+                showPackagesLoading();
+                renderReason(); renderStatus(); renderPending(); renderReferral();
+                document.getElementById('infoBox').innerHTML = '';
             }
-            if (!silent && !shownFromCache) document.getElementById('packagesList').innerHTML = '<p class="text-center text-sm text-slate-400 font-bold py-10"><span class="inline-block spin">⏳</span> جاري تحميل الباقات...</p>';
-            try {
-                const before = pageData ? JSON.stringify(pageData) : '';
-                const res = await postJson(isGuest
-                    ? { action: 'getUserPackages', guestGender: guestGender }
-                    : { action: 'getUserPackages', phone: phoneParam, refId: refIdParam });
-                if (!res || res.success !== true) throw new Error((res && (res.error || res.message)) || 'تعذر التحميل');
-                unconfirmedPrices = false; setRefreshNote('');
-                writePkgCache(res);
-                const changed = JSON.stringify(res) !== before;
-                if (shownFromCache && !changed) return; // نفس ما عُرض: لا إعادة رسم ولا قفز
-                const priceChanged = shownFromCache && JSON.stringify((res.packages || []).map(p => [p.id, p.name, p.price, p.points])) !== JSON.stringify(((JSON.parse(before) || {}).packages || []).map(p => [p.id, p.name, p.price, p.points]));
-                pageData = res;
-                renderReason(); renderStatus(); renderPending(); renderReferral(); renderPackages(); renderInfo();
-                if (priceChanged) showToast('تم تحديث الباقات والأسعار ✅');
-                if (openReason === 'free' && !window.__freeScrolled && document.getElementById('referralBox').firstElementChild) { window.__freeScrolled = true; document.getElementById('referralBox').scrollIntoView({ block: 'start' }); }
-            } catch (e) {
-                if (shownFromCache) { unconfirmedPrices = false; setRefreshNote('failed'); return; } // نُبقي النسخة المحفوظة ظاهرة بدل شاشة خطأ
-                if (!silent) document.getElementById('packagesList').innerHTML = `<p class="text-center text-sm text-rose-600 font-bold py-10">${esc(e.message || 'تعذر تحميل الباقات')}<br><button type="button" onclick="loadPage()" class="mt-3 px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-black">إعادة المحاولة</button></p>`;
-            }
+            if (!isGuest && personalState !== 'ok') loadPersonal(0); // بالتوازي مع الكتالوج
+            if (cls) loadCatalog(cls);
+            else if (isGuest) showPackagesError(new Error('تعذر تحديد نوع الباقات.'));
         }
 
         loadPage();
