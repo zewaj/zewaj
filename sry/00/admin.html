@@ -1263,7 +1263,7 @@
                 
                 // 🟢 الفحص للنزاعات والحالات المعلقة
                 if (isClosed) {
-                    let archiveText = s.includes('تم الزواج') ? "تم الزواج 💍" : (s.includes('إنهاء التعارف') ? "مغلق - عدم توفيق ❌" : (s.includes('تأخر في الرد') ? "مغلق - تأخر في الرد ⏰" : "مغلق / مؤرشف"));
+                    let archiveText = s.includes('تم الزواج') ? "تم الزواج 💍" : (s.includes('إنهاء التعارف') ? "مغلق - عدم توفيق ❌" : (s.includes('اعتذار آلي') ? "مغلق - اعتذار آلي ⏰" : s.includes('تأخر في الرد') ? "مغلق - تأخر في الرد ⏰" : "مغلق / مؤرشف"));
                     statusBadge = `<span class="bg-slate-200 text-slate-700 text-[9px] font-bold px-1.5 py-0.5 rounded border border-slate-300 shrink-0 whitespace-nowrap">${archiveText}</span>`;
                     if (req.marriageFee) statusBadge += req.marriageFee.complete
                         ? `<span class="bg-emerald-100 text-emerald-700 text-[9px] font-bold px-1.5 py-0.5 rounded border border-emerald-200 shrink-0 whitespace-nowrap">✅ سُدّدت الرسوم</span>`
@@ -2324,7 +2324,8 @@
             const lvlColors = { 1: 'bg-amber-100 text-amber-800 border-amber-300', 2: 'bg-orange-100 text-orange-800 border-orange-300' };
             const lvlCls = lvlColors[info.level] || 'bg-rose-100 text-rose-800 border-rose-300';
             const compTxt = c => c.kind === 'full' ? `إرجاع كامل (${c.amount} نقاط)` : (c.kind === 'refund' ? `إرجاع ${c.amount} من ${c.cost} نقاط` : (c.kind === 'consolation' ? `ترضية ${c.amount} نقاط` : 'بلا تعويض'));
-            const state0 = { mode: (info.suggestBan && !info.alreadyBanned) ? 'ban' : 'warn', deduct: 0 };
+            const state0 = { mode: (info.suggestBan && !info.alreadyBanned) ? 'ban' : 'warn', deduct: 0, reason: info.autoReason || 'none' };
+            const reasons = Array.isArray(info.reasons) ? info.reasons : []; // فارغة: خادم أقدم، أو ردّ سابقاً ثم توقف
             const optCard = (id, icon, title, sub, disabled) => `
                 <button type="button" data-mode="${id}" ${disabled ? 'disabled' : ''} class="dl-opt group text-right rounded-2xl border-2 p-3 transition-all ${disabled ? 'opacity-40 cursor-not-allowed' : 'hover:border-indigo-300 active:scale-[.98]'} border-slate-200 bg-white">
                     <div class="flex items-center gap-2"><span class="text-lg">${icon}</span><span class="text-[13px] font-black text-slate-800">${title}</span></div>
@@ -2363,12 +2364,19 @@
                         </div>
                         <div class="flex justify-center gap-1.5 mt-2">${[1, 2, 5, 10].map(n => `<button type="button" data-q="${n}" class="dl-q px-3 py-1 rounded-full bg-white border border-slate-300 text-[11px] font-black text-slate-600 active:scale-95">${n}</button>`).join('')}</div>
                     </div>
+                    ${reasons.length ? `<div id="dlReasonBox" class="mt-3 rounded-2xl bg-sky-50 border border-sky-200 p-3">
+                        <label for="dlReason" class="block text-[11px] font-black text-sky-800 mb-1.5">💬 الاعتذار نيابةً عن المتأخر، السبب:</label>
+                        <select id="dlReason" class="w-full p-2.5 rounded-xl border border-sky-200 bg-white text-xs font-bold text-slate-700 outline-none">
+                            ${reasons.map(r => `<option value="${dlEsc(r.key)}">${dlEsc(r.text)}${r.key === info.autoReason ? ' (مقترح من البيانات)' : ''}</option>`).join('')}
+                            <option value="none">بلا سبب: «لعدم الرد»${info.autoReason ? '' : ' (لا سبب واضحاً في البيانات)'}</option>
+                        </select>
+                    </div>` : ''}
                     <div class="mt-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 p-3">
                         <p class="text-[11px] font-black text-indigo-800 mb-1.5">ماذا سيحدث</p>
                         <ul id="dlSummary" class="text-[11.5px] font-bold text-slate-700 space-y-1 leading-snug"></ul>
                     </div>
-                    <details class="mt-3"><summary class="text-[11px] font-black text-indigo-700 cursor-pointer select-none">معاينة رسالة المتأخر</summary><pre class="whitespace-pre-wrap text-[11px] bg-slate-50 border rounded-xl p-2.5 mt-1.5 font-sans text-slate-700">${dlEsc(info.previewWarning)}</pre></details>
-                    <details class="mt-2"><summary class="text-[11px] font-black text-indigo-700 cursor-pointer select-none">معاينة رسالة الطرف المنتظر</summary><pre class="whitespace-pre-wrap text-[11px] bg-slate-50 border rounded-xl p-2.5 mt-1.5 font-sans text-slate-700">${dlEsc(info.previewWaiting)}</pre></details>
+                    <details class="mt-3"><summary class="text-[11px] font-black text-indigo-700 cursor-pointer select-none">معاينة رسالة المتأخر</summary><pre id="dlPvWarn" class="whitespace-pre-wrap text-[11px] bg-slate-50 border rounded-xl p-2.5 mt-1.5 font-sans text-slate-700">${dlEsc(info.previewWarning)}</pre></details>
+                    <details class="mt-2"><summary class="text-[11px] font-black text-indigo-700 cursor-pointer select-none">معاينة رسالة الطرف المنتظر</summary><pre id="dlPvWait" class="whitespace-pre-wrap text-[11px] bg-slate-50 border rounded-xl p-2.5 mt-1.5 font-sans text-slate-700">${dlEsc(info.previewWaiting)}</pre></details>
                 </div>
                 <div class="px-5 py-3 border-t border-slate-100 bg-white flex gap-2" style="padding-bottom:max(.75rem, env(safe-area-inset-bottom))">
                     <button type="button" id="dlGo" class="flex-[1.7] bg-gradient-to-l from-rose-600 to-rose-500 text-white font-black py-3 rounded-2xl text-sm shadow-lg shadow-rose-200 active:scale-[.98] transition">تأكيد الإغلاق</button>
@@ -2384,6 +2392,14 @@
                 });
                 $('#dlDeductBox').classList.toggle('hidden', state0.mode !== 'deduct');
                 const items = ['يُغلق الطلب وتُحدَّث قائمة المراسلات'];
+                const picked = reasons.find(r => r.key === state0.reason);
+                if (reasons.length) {
+                    $('#dlReason').value = state0.reason;
+                    $('#dlReasonBox').classList.toggle('hidden', state0.mode === 'ban'); // الحظر له رسالته الخاصة
+                    $('#dlPvWarn').textContent = picked ? info.previewWarningTpl.replace('{{R}}', picked.text) : info.previewWarning;
+                    $('#dlPvWait').textContent = picked ? info.previewWaitingTpl.replace('{{R}}', picked.text) : info.previewWaiting;
+                    if (picked && state0.mode !== 'ban') items.push('يصل المنتظر اعتذار نيابةً عن المتأخر: <b>' + dlEsc(picked.text) + '</b>');
+                }
                 if (state0.mode === 'ban') items.push('<span class="text-rose-700">يُحظر الحساب بكل ملفاته بشرط الباقة الثالثة (500 ريال)</span>');
                 else {
                     items.push('يصل المتأخر <b>تحذير ' + dlEsc(info.levelWord) + '</b> ويُسجَّل في سجل التأخر');
@@ -2395,6 +2411,7 @@
             };
             box.querySelectorAll('.dl-opt').forEach(b => b.addEventListener('click', () => { if (b.disabled) return; state0.mode = b.dataset.mode; if (state0.mode !== 'deduct') state0.deduct = 0, $('#dlDeduct').value = 0; render(); }));
             const setD = n => { state0.deduct = Math.max(0, parseInt(n, 10) || 0); $('#dlDeduct').value = state0.deduct; render(); };
+            if (reasons.length) $('#dlReason').addEventListener('change', e => { state0.reason = e.target.value; render(); });
             $('#dlMinus').addEventListener('click', () => setD(state0.deduct - 1));
             $('#dlPlus').addEventListener('click', () => setD(state0.deduct + 1));
             $('#dlDeduct').addEventListener('input', e => setD(e.target.value));
@@ -2403,6 +2420,7 @@
             $('#dlX').addEventListener('click', delayCloseCloseModal);
             $('#dlGo').addEventListener('click', () => {
                 const extra = { deduct: state0.mode === 'deduct' ? state0.deduct : 0, ban: state0.mode === 'ban' };
+                if (reasons.length) extra.reason = state0.reason;
                 delayCloseCloseModal();            // تُغلق النافذة فوراً: التنفيذ بالخلفية
                 delayRunBg(req, 'close', extra);
             });
