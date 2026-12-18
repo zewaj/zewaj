@@ -691,7 +691,7 @@ document.getElementById('reviewBtn').onclick = () => {
             ${miss.length ? `<span class="block text-[10px] text-amber-700"><b>ينقصه:</b> ${miss.map(fieldName).map(esc).join('، ')}</span>` : ''}
             ${w.map(x=>`<span class="block text-[10px] text-amber-600">${esc(x)}</span>`).join('')}</span></button>`; }).join('')}
       </div>`).join('') +
-    `<p class="text-[10px] text-gray-400">تُحفظ الأسرة بطلب واحد. الملفات تبدأ بحالة «جديد» وتُعتمد من مركز البيانات كالمعتاد، ونقاط الترحيب لأول ملف على كل جوال.</p>`;
+    `<p class="text-[10px] text-gray-400">تُحفظ الأسرة بطلب واحد. الملف السليم يُنشر مباشرة، وما يُشتبه بوجود رقم أو حساب تواصل فيه يبقى «جديد» لمراجعتك، ونقاط الترحيب لأول ملف على كل جوال.</p>`;
   const sb = document.getElementById('saveAllBtn');
   sb.disabled = !!blocking; sb.className = 'flex-[2] py-2.5 rounded-xl font-bold text-sm ' + (blocking ? 'bg-gray-200 text-gray-400' : 'bg-emerald-600 text-white');
   sb.textContent = blocking ? 'أكمل الحقول الناقصة أولاً' : 'حفظ الأسرة (' + state.members.length + ' ملفات)';
@@ -750,6 +750,7 @@ function showResults(res, payloads) {
         <div class="flex items-center gap-2"><b class="text-[13px] text-gray-800">${esc(r.name)}</b><span class="text-[11px] text-gray-400">(${esc(p.relation || '')})</span>
           ${r.success ? `<span class="ms-auto font-mono font-bold text-emerald-700">#${esc(r.refId)}</span>` : `<span class="ms-auto text-[11px] text-red-600 font-bold">لم يُحفظ</span>`}</div>
         ${r.duplicate ? `<div class="text-[11px] text-amber-700 mt-1">كان مسجلاً مسبقاً بنفس الجوال والاسم، فلم يُنشأ ملف جديد.</div>` : ''}
+        ${r.profileStatus === 'جديد' ? `<div class="text-[11px] text-amber-700 mt-1">حالته «جديد»: راجعه ثم انشره من مركز البيانات.</div>` : ''}
         ${r.success ? `<div class="flex gap-2 mt-2">
             <a href="admin_search.html?refId=${encodeURIComponent(r.refId)}&embed=true" target="_blank" class="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg">فتح البطاقة</a>
             ${r.shortBio ? `<button type="button" class="text-[11px] font-bold text-gray-600 bg-gray-100 px-2.5 py-1 rounded-lg" data-copy="${esc(r.shortBio)}">نسخ النبذة</button>` : ''}</div>`

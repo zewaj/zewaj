@@ -694,6 +694,10 @@
                 const referredBadge = p.referredBy
                     ? `<span class="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-md text-[10px] font-black flex items-center gap-1 shadow-sm shrink-0" title="سجّل عن طريق رابط إحالة المشترك #${escPkg(p.referredBy)}"><i class="fas fa-gift"></i> عن طريق #${escPkg(p.referredBy)}</span>` : '';
 
+                // 🔴 [2026-12-18] فلتر التسجيل: الخادم اشتبه بوجود رقم أو حساب تواصل، والخانة والسبب ظاهران ليُراجَع الملف قبل نشره
+                const contactFlagBox = p.contactFlags
+                    ? `<div class="bg-rose-50 border border-rose-300 text-rose-800 rounded-xl px-3 py-2 mb-3 text-[11px] font-bold leading-relaxed"><b class="block text-[12px] font-black">🔴 يُشتبه بوجود رقم أو حساب تواصل</b>${escH(p.contactFlags)}</div>` : '';
+
                 const cleanPhone = p.phone ? p.phone.toString().replace(/\D/g, '') : '';
                 const decodedShortBio = decodeFromHTML(p.shortBio || 'لا توجد نبذة مختصره.');
                 const base64ShortBio = encodeBase64(decodedShortBio);
@@ -740,6 +744,7 @@
                         </div>
                     </div>
                     
+                    ${contactFlagBox}
                     <div class="bg-slate-50 rounded-xl p-3 flex items-center justify-center gap-4 text-xs font-bold text-slate-600 mb-4 border border-slate-100">
                         <div class="flex items-center gap-1.5"><i class="fas fa-map-marker-alt text-slate-400"></i> ${escH(p.city || '-')}</div>
                         <div class="w-px h-4 bg-slate-200"></div>
