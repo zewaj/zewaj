@@ -590,7 +590,7 @@
           return best;
         }
         function contactScan(text) {
-          var n = contactNorm(text), reasons = [];
+          var n = contactNorm(text).replace(/انستان/g, " "), reasons = []; // أفغانستان وتركمانستان ليستا «انستا»
           if (/[0-9](?:[\s\-\.\u00a0_]*[0-9]){6,}/.test(n)) reasons.push("رقم");
           else if (contactSpelledRun(n) >= 7) reasons.push("رقم بالحروف");
           if (/(https?:\/\/|www\.|wa\.me|t\.me|bit\.ly|[a-z0-9\-]+\.(com|net|org|me|sa|ly|io|co)\b)/.test(n)) reasons.push("رابط");
