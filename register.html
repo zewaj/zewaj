@@ -3108,15 +3108,18 @@ function closeTermsModal() {
                         // [2026-12-18] الخادم يُرجع حالة الملف: نُشر مباشرة، أو بقي للمراجعة بسبب ما يشبه وسيلة تواصل (خادم أقدم لا يُرجعهما ← النص السابق)
                         const published = result.autoPublished === true && !isAdminMode;
                         const heldFor = (!isAdminMode && !published && Array.isArray(result.contactFlags) && /جديد|مراجعة/.test(result.profileStatus || '')) ? result.contactFlags : [];
+                        // [2026-12-19] تعديل سليم فحصه الخادم آلياً وبقي الملف ظاهراً: لا يُطلب من صاحبه إرسال شيء للاعتماد
+                        const stillActive = !!editInfoState && !isAdminMode && !published && !!result.profileStatus && /نشط|نشر|خامل|تواصل مباشر/.test(result.profileStatus);
                         const autoText = document.getElementById('faAutoText'); const autoBox = document.getElementById('faAutoBox');
                         if (autoText && autoBox) {
                             autoText.innerText = published ? 'ملفك منشور الآن ويظهر للمشتركين، ويمكنك البحث وإرسال طلبات التواصل مباشرة.'
-                                : heldFor.length ? `ملفك محفوظ، ولن يظهر للمشتركين حتى تراجعه الإدارة، لاشتباه وجود رقم أو حساب تواصل في: ${heldFor.join('، ')}.` + (result.profileStatus === 'جديد' ? ' لنشره مباشرة افتح «تعديل» واحذفه.' : '')
+                                : stillActive ? 'تم حفظ تعديلاتك، وملفك معتمد وظاهر للمشتركين. لا حاجة لأي إجراء منك.'
+                                : heldFor.length ? `ملفك محفوظ، ولن يظهر للمشتركين حتى تراجعه الإدارة، لاشتباه وجود رقم أو حساب تواصل في: ${heldFor.join('، ')}.` + (result.profileStatus === 'جديد' ? ' لنشره مباشرة افتح «تعديل» واحذفه.' : ' ليعود ظاهراً مباشرة افتح «تعديل» واحذفه.')
                                 : 'تم إرسال ملفك تلقائياً إلى الإدارة للمراجعة والاعتماد. لا حاجة لأي إجراء إضافي منك الآن.';
                             autoText.className = 'text-[12px] font-bold leading-relaxed ' + (heldFor.length ? 'text-amber-800' : 'text-emerald-700');
                             autoBox.className = 'border rounded-xl p-2.5 mb-4 text-center ' + (heldFor.length ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200');
                         }
-                        if (wasAutoSent || published || heldFor.length) {
+                        if (wasAutoSent || published || stillActive || heldFor.length) {
                             if(autoState) autoState.classList.remove('hidden');
                             if(manualState) manualState.classList.add('hidden');
                         } else {
