@@ -1418,7 +1418,8 @@
                     if (isSendingNow) {
                         actionButtonHTML = `<div class="text-center text-xs text-slate-500 font-bold p-3 bg-slate-50 border border-slate-200 rounded-xl animate-pulse">⏳ جاري معالجة الإجراء في الخلفية...</div>`;
                     } else if (isClosed) {
-                        actionButtonHTML = collectPanelHtml(req) + `<div class="text-center text-xs text-slate-500 font-bold p-3 bg-slate-50 border border-slate-200 rounded-xl">هذا الطلب مغلق ومؤرشف في سجلات المنصة 🗄️</div>`;
+                        actionButtonHTML = collectPanelHtml(req) + `<div class="text-center text-xs text-slate-500 font-bold p-3 bg-slate-50 border border-slate-200 rounded-xl">هذا الطلب مغلق ومؤرشف في سجلات المنصة 🗄️</div>
+                        <button type="button" onclick="openAdminReopen('${jsq(req.reqId)}')" class="w-full mt-2 py-2.5 text-xs font-extrabold rounded-xl bg-white text-emerald-700 border border-emerald-300 hover:bg-emerald-50 transition-colors shadow-sm">🔓 إعادة فتح المحادثة (من الإدارة)</button>`;
                     } else if (s.includes('بانتظار تأكيد') || s.includes('يوجد نزاع')) {
                         let alertText = s.includes('يوجد نزاع') 
                             ? "🚨 حالة نزاع: الأطراف غير متفقين على نتيجة التعارف. يرجى التقصي عبر الواتساب ثم فرض الإغلاق الإداري لحسم النزاع وتحرير الكوتا."
@@ -2052,6 +2053,15 @@
             document.getElementById('adminReply').value = '';
             
             let statusSelect = document.getElementById('newStatus');
+            // [2026-12-19] خيار إعادة الفتح يظهر للطلب المغلق فقط، وهو المختار مسبقاً
+            const oldGroup = document.getElementById('reopenOptGroup'); if (oldGroup) oldGroup.remove();
+            const isClosedNow = (currentStatus || '').includes('مغلق');
+            if (isClosedNow) {
+                const g = document.createElement('optgroup');
+                g.id = 'reopenOptGroup'; g.label = 'الطلب مغلق';
+                g.appendChild(new Option('🔓 إعادة فتح المحادثة (من الإدارة)', 'ADMIN_REOPEN'));
+                statusSelect.insertBefore(g, statusSelect.firstChild);
+            }
             let found = Array.from(statusSelect.options).some(opt => opt.value === currentStatus);
             if(found) statusSelect.value = currentStatus;
             else {
@@ -2059,6 +2069,7 @@
                 statusSelect.add(newOption);
                 statusSelect.value = currentStatus;
             }
+            if (isClosedNow) statusSelect.value = 'ADMIN_REOPEN';
             onStatusSelectChange();
             document.getElementById('statusModal').classList.remove('hidden');
         }
@@ -2124,6 +2135,13 @@
             const req = allRequests.find(r => r.reqId === reqId);
             if (!req) return;
 
+            // 🔓 [2026-12-19] أي فتح لطلب مغلق يمرّ بنافذة إعادة الفتح (تلغي تحذير التأخر وآثار الإغلاق) لا بتغيير الحالة الصامت
+            if (statusSelectVal === 'ADMIN_REOPEN' || ((req.status || '').includes('مغلق') && !statusSelectVal.includes('مغلق') && !statusSelectVal.startsWith('PROXY_'))) {
+                closeModal();
+                openAdminReopen(reqId, { 'بانتظار الطرف الأول': 'first', 'بانتظار الطرف الثاني': 'second', 'قيد الانتظار': 'second' }[statusSelectVal] || '', adminReply);
+                return;
+            }
+
             // 🟢 التدخل بالنيابة: يُنفَّذ في الخادم بمنطق العميل نفسه (الرجل والمرأة من جنس الملف في الشيت، والرسالة تصل الطرف الآخر آلياً)
             if (statusSelectVal.startsWith('PROXY_')) { await runProxyAction(req, statusSelectVal); return; }
 
@@ -2136,7 +2154,7 @@
             }
 
             const btn = document.getElementById('btnSaveStatus'); btn.disabled = true;
-            queueAdminAction(req, 'status_update', adminReply || "تحديث حالة", { action: 'adminUpdateMediationStatus', adminToken: state.adminToken, reqId: reqId, rowHint: req.rowIndex, newStatus: statusSelectVal, adminReply: payloadText, actionContext: ((req.status || '').includes('مغلق') && !statusSelectVal.includes('مغلق')) ? 'adminReopen' : '' });
+            queueAdminAction(req, 'status_update', adminReply || "تحديث حالة", { action: 'adminUpdateMediationStatus', adminToken: state.adminToken, reqId: reqId, rowHint: req.rowIndex, newStatus: statusSelectVal, adminReply: payloadText, actionContext: '' });
             closeModal(); scrollPositions = {}; renderTable(); processAdminQueue();
             btn.disabled = false;
         }
@@ -2427,6 +2445,75 @@
             render();
         }
 
+        // 🔓 [2026-12-19] إعادة فتح محادثة مغلقة من الإدارة (adminReopenChat، القسم 31 في الخادم): بلا نقاط على العميل ولا تُحسب من مرات فتحه.
+        // النافذة تقرأ المرحلة المقترحة والموانع من الخادم، والتنفيذ بالطابور الخلفي كبقية الإجراءات.
+        function closeAdminReopen() { const m = document.getElementById('adminReopenModal'); if (m) m.remove(); }
+        async function openAdminReopen(reqId, wantStage, noteText) {
+            const req = allRequests.find(r => r.reqId === reqId);
+            if (!req) return;
+            closeAdminReopen();
+            const wrap = document.createElement('div');
+            wrap.id = 'adminReopenModal';
+            wrap.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[190] flex items-end sm:items-center justify-center sm:p-4';
+            wrap.addEventListener('click', e => { if (e.target === wrap) closeAdminReopen(); });
+            wrap.innerHTML = `<div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl p-6 text-center" dir="rtl"><div class="w-8 h-8 mx-auto mb-3 border-4 border-emerald-200 border-t-emerald-600 rounded-full animate-spin"></div><p class="text-sm font-bold text-slate-500">نراجع حالة الطلب...</p><button type="button" onclick="closeAdminReopen()" class="mt-4 text-xs font-bold text-slate-400">تراجع</button></div>`;
+            document.body.appendChild(wrap);
+            let info;
+            try { info = await adminDelayCall({ action: 'adminReopenChat', reqId: reqId, rowHint: req.rowIndex, opts: { preview: true } }); }
+            catch (e) { info = { success: false, message: e.name === 'AbortError' ? 'تأخر الخادم، حاول مجدداً.' : 'فشل الاتصال بالخادم.' }; }
+            if (!wrap.isConnected) return; // أُغلقت النافذة أثناء التحميل
+            if (!info || !info.success || !Array.isArray(info.stages)) {
+                closeAdminReopen();
+                const em = (info && info.message) || 'تعذر تحميل بيانات الطلب.';
+                if (!handleAuthError(em)) showMsgModal('تعذرت إعادة الفتح', em);
+                return;
+            }
+            if (info.blocks.length) { closeAdminReopen(); showMsgModal('لا يمكن إعادة الفتح الآن', info.blocks.join('\n')); return; }
+            const open = info.stages.filter(s => !s.disabled);
+            let stage = open.some(s => s.key === wantStage) ? wantStage : info.suggested;
+            const check = (id, title, sub) => `<label class="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 cursor-pointer"><input type="checkbox" id="${id}" checked class="mt-0.5 w-4 h-4 accent-emerald-600 shrink-0"><span><span class="block text-[12px] font-black text-slate-800">${title}</span><span class="block text-[10.5px] font-medium text-slate-500 leading-snug mt-0.5">${sub}</span></span></label>`;
+            const stk = info.strike;
+            const stkSide = stk ? (stk.side === 'first' ? 'الطرف الأول' : 'الطرف الثاني') : '';
+            const box = wrap.firstElementChild;
+            box.className = 'bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col max-h-[94dvh] overflow-hidden';
+            box.innerHTML = `
+                <div class="px-5 pt-5 pb-3 border-b border-slate-100 flex items-start justify-between gap-3">
+                    <div><h3 class="text-base font-black text-slate-900">🔓 إعادة فتح المحادثة</h3>
+                    <p class="text-[11px] font-bold text-slate-500 mt-0.5">${escH(info.reqId)} · ${escH(info.status)}</p></div>
+                    <button type="button" id="arX" aria-label="إغلاق" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 font-black leading-none shrink-0">✕</button>
+                </div>
+                <div class="px-5 py-4 overflow-y-auto flex-1 flex flex-col gap-3">
+                    <div class="text-[11px] font-bold text-slate-600 leading-relaxed"><div>الأول: ${escH(info.firstUnified)}</div><div>الثاني: ${escH(info.secondUnified)}</div></div>
+                    ${info.warnings.length ? `<div class="rounded-xl bg-amber-50 border border-amber-300 p-3 text-[11px] font-bold text-amber-900 leading-relaxed">${info.warnings.map(w => '⚠️ ' + escH(w)).join('<br>')}</div>` : ''}
+                    <div><p class="text-[11px] font-black text-slate-500 mb-1.5">تعود المحادثة إلى</p>
+                        <div class="flex flex-col gap-1.5">${info.stages.map(s => `<label class="flex items-center gap-2.5 rounded-xl border border-slate-200 p-2.5 ${s.disabled ? 'opacity-50' : 'cursor-pointer'}"><input type="radio" name="arStage" value="${escH(s.key)}" ${s.disabled ? 'disabled' : ''} ${s.key === stage ? 'checked' : ''} class="w-4 h-4 accent-emerald-600 shrink-0"><span class="text-[12px] font-bold text-slate-800">${escH(s.label)}${s.key === info.suggested ? ' <span class="text-[10px] font-black text-emerald-700">(مقترح)</span>' : ''}${s.disabled ? `<span class="block text-[10px] text-rose-600">${escH(s.disabled)}</span>` : ''}</span></label>`).join('')}</div>
+                    </div>
+                    ${stk ? check('arStrike', 'إلغاء تحذير التأخر عن ' + stkSide, 'لا يُحتسب عليه في التحذيرات ولا في الحظر الآلي' + (stk.deducted ? '، وتُعاد له ' + stk.deducted + ' نقاط خُصمت' : '')) : ''}
+                    ${info.refund ? check('arClaw', 'استرجاع ' + info.refund + ' نقاط من الطرف الأول', 'رُدّت إليه عند الإغلاق. لا ينزل رصيده تحت الصفر') : ''}
+                    ${check('arNotify', 'إبلاغ الطرفين بالواتساب', 'رسالة لكل طرف برابط المحادثة')}
+                    <div><label for="arNote" class="block text-[11px] font-black text-slate-500 mb-1.5">كلمة للطرفين (اختياري، يراها الاثنان)</label>
+                        <textarea id="arNote" rows="2" maxlength="500" class="w-full p-2.5 rounded-xl border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-emerald-500" placeholder="مثال: أُغلقت المحادثة بالخطأ، ونعتذر عن ذلك."></textarea></div>
+                </div>
+                <div class="px-5 py-3 border-t border-slate-100 bg-white flex gap-2" style="padding-bottom:max(.75rem, env(safe-area-inset-bottom))">
+                    <button type="button" id="arGo" class="flex-[1.7] bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3 rounded-2xl text-sm transition">إعادة الفتح</button>
+                    <button type="button" id="arCancel" class="flex-1 bg-slate-100 text-slate-700 font-black py-3 rounded-2xl text-sm transition">تراجع</button>
+                </div>`;
+            const $ = s => box.querySelector(s);
+            $('#arNote').value = noteText || '';
+            $('#arX').addEventListener('click', closeAdminReopen);
+            $('#arCancel').addEventListener('click', closeAdminReopen);
+            $('#arGo').addEventListener('click', () => {
+                const sel = box.querySelector('input[name="arStage"]:checked');
+                if (!sel) { qaToast('اختر المرحلة التي تعود إليها المحادثة.', 'error'); return; }
+                const on = id => !!($(id) && $(id).checked);
+                const statuses = { approval: 'بانتظار اعتماد الإدارة', second: 'بانتظار الطرف الثاني', first: 'بانتظار الطرف الأول', payment: 'موافقة تبادل أرقام - بانتظار الدفع', courtship: 'تم الدفع وتسليم الأرقام - في مرحلة التعارف' };
+                // newStatus للصفحة فقط: بها تعرف أن الإجراء وصل إن انقطع الردّ (adminLanded)
+                queueAdminAction(req, 'reopen', 'فتح من الإدارة', { action: 'adminReopenChat', adminToken: state.adminToken, reqId: reqId, rowHint: req.rowIndex, newStatus: statuses[sel.value],
+                    opts: { stage: sel.value, clearStrike: on('#arStrike'), clawback: on('#arClaw'), notify: on('#arNotify'), note: $('#arNote').value.trim() } });
+                closeAdminReopen(); scrollPositions = {}; renderTable(); processAdminQueue();
+            });
+        }
+
         async function resolveDelay(reqId, decision) {
             const req = allRequests.find(r => r.reqId === reqId);
             if (!req || window.delayBusy[reqId]) return;
@@ -2523,6 +2610,11 @@
                 const sentTo = `${result.notified || ''}${result.notifiedName ? ' - ' + result.notifiedName : ''}${result.notifiedPhoneTail ? ' (' + result.notifiedPhoneTail + ')' : ''}`;
                 const tk = qaToast('✅ ' + (act.text || 'تم التنفيذ') + ' — #' + act.reqId + (sentTo ? ' · أُرسل واتساب آلياً إلى: ' + sentTo : ''), 'ok', true);
                 setTimeout(() => { if (tk && tk.remove) tk.remove(); }, 9000); // أطول من العادي: فيه من وصله الواتساب
+                return;
+            }
+            if (act.type === 'reopen') {
+                const tr = qaToast('🔓 #' + act.reqId + ': ' + (result.message || 'أُعيد فتح المحادثة.'), 'ok', true);
+                setTimeout(tr.remove, 9000);
                 return;
             }
             // الخادم أرسل بنفسه رسالة الاعتذار للعميل (مع الترضية) فلا نفتح رسالة يدوية مكررة، وتغيير الحالة من الترس صامت دائماً
