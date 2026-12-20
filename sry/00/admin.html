@@ -1217,6 +1217,17 @@
             if (atEnd) sc.scrollTop = sc.scrollHeight;
         }
 
+        // #️⃣ [2026-12-20] رقم الطلب (REQ) مخفي خلف علامة # ويظهر بالضغط عليها، ويختفي بضغطة ثانية (رقم واحد ظاهر في كل مرة)
+        window.shownReqNo = window.shownReqNo || '';
+        function reqNoHtml(req) {
+            const on = window.shownReqNo === req.reqId;
+            return `<button type="button" data-reqno="${escH(req.reqId)}" onclick="event.stopPropagation(); toggleReqNo('${jsq(req.reqId)}')" dir="ltr" class="min-w-[28px] h-7 px-1.5 text-[11px] font-bold text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg border border-slate-200 shrink-0 whitespace-nowrap" title="رقم الطلب">${on ? escH(req.reqId) : '#'}</button>`;
+        }
+        function toggleReqNo(reqId) {
+            window.shownReqNo = window.shownReqNo === reqId ? '' : reqId;
+            document.querySelectorAll('[data-reqno]').forEach(b => { const id = b.getAttribute('data-reqno'); b.textContent = id === window.shownReqNo ? id : '#'; });
+        }
+
         // 📋 [2026-12-20] نسخ رقم الجوال أو سطر البيانات (الاسم الموحد) لأي طرف
         function copyBtnHtml(req, side, what) {
             if (!req[side + (what === 'phone' ? 'Phone' : 'Data')]) return '';
@@ -1381,7 +1392,6 @@
                 let isUnread = !isClosed && (!readRequestsCache[req.reqId] || lastActionTs > readRequestsCache[req.reqId]);
                 
                 let unreadDot = isUnread ? `<span class="absolute -top-1 -right-1 w-3 h-3 bg-blue-500 rounded-full border-2 border-white shadow-sm z-10 animate-pulse" title="يوجد تحديث غير مقروء"></span>` : '';
-                let textWeight = isUnread ? 'font-black text-slate-900' : 'font-bold text-slate-700';
                 
                 if(isClosed && !isSelected) cardClass += ' opacity-70 bg-slate-50 grayscale-[30%]';
 
@@ -1389,7 +1399,7 @@
                 <div id="card-${req.reqId}" onclick="openRequest('${req.reqId}', ${lastActionTs})" class="cursor-pointer border rounded-2xl p-3 transition-all relative ${cardClass} ${flashClass}">
                     ${unreadDot}
                     <div class="flex justify-between items-start mb-2 gap-2">
-                        <span class="text-[10px] ${textWeight} bg-slate-200/80 px-1.5 py-0.5 rounded border border-slate-300 shadow-sm shrink-0">#${req.reqId}</span>
+                        ${reqNoHtml(req)}
                         <div class="flex flex-col items-end gap-1 text-left w-full overflow-hidden">
                             ${statusBadge}
                             ${timeBadge}
@@ -1581,10 +1591,10 @@
                                 <button onclick="openModal('${req.reqId}', '${s}')" class="p-1 bg-white hover:bg-slate-200 text-slate-500 rounded border border-slate-200 transition-colors shadow-sm shrink-0" title="تحديث الحالة يدوياً">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
                                 </button>
-                                ${statusBadgeFull}
                                 ${timeBadgeFull}
+                                ${statusBadgeFull}
                             </div>
-                            <span class="text-[10px] font-bold text-slate-700 bg-slate-200 px-1.5 py-0.5 rounded border border-slate-300 shadow-sm shrink-0">الطلب #${req.reqId}</span>
+                            ${reqNoHtml(req)}
                         </div>
                         
                         <div class="grid grid-cols-2 bg-white border-b border-slate-200 text-xs shadow-sm z-10 relative">
