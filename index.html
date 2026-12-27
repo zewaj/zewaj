@@ -756,7 +756,7 @@
         <div class="max-h-[92dvh] overflow-y-auto bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl text-center flex flex-col gap-3">
             <div class="text-4xl">🚫</div>
             <h3 class="text-lg font-black text-slate-800">حسابكم موقوف</h3>
-            <p class="text-sm text-slate-600 font-bold leading-relaxed">تم إيقاف حسابكم في المنصة لعدم الالتزام بشروط المنصة والتعهد.</p>
+            <p id="banMsgText" class="text-sm text-slate-600 font-bold leading-relaxed whitespace-pre-line">تم إيقاف حسابكم في المنصة لعدم الالتزام بشروط المنصة والتعهد.</p>
             <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3">
                 <p class="text-[11px] font-bold text-rose-600 mb-1">لإعادة تفعيل الحساب يلزم:</p>
                 <p id="banCondText" class="text-sm font-black text-rose-700 leading-relaxed"></p>
@@ -1850,6 +1850,7 @@
             const o = document.getElementById('banOverlay');
             if (!o) return;
             window.__banInfo = info || {};
+            document.getElementById('banMsgText').textContent = window.__banInfo.msgText || 'تم إيقاف حسابكم في المنصة لعدم الالتزام بشروط المنصة والتعهد.'; // [2026-12-27] نص يختاره الأدمن
             document.getElementById('banCondText').textContent = window.__banInfo.condText || 'التواصل مع الوسيط لتسوية المستحقات';
             document.getElementById('banPackagesBtn').style.display = (window.__banInfo.condType === 'package') ? 'block' : 'none';
             document.getElementById('banWhatsappLink').href = 'https://wa.me/' + String(window.__banInfo.mediatorPhone || '966590779236').replace(/[^0-9]/g, '');
