@@ -2198,7 +2198,7 @@ function closeTermsModal() {
             const urlParams = new URLSearchParams(window.location.search);
             const action = urlParams.get('action');
             if (action === 'add') {
-                showMainForm();
+                if (!marriedPanelBlocksForm()) showMainForm(); // ملف «تم الزواج» وحده: تبقى بطاقة طلب إعادة التفعيل
                 window.history.replaceState({}, document.title, window.location.pathname);
             } else if (action === 'edit') {
                 if (currentViewData) { handleHeroAction('edit', document.querySelector('button[onclick*="edit"]')); }
@@ -2274,6 +2274,7 @@ function closeTermsModal() {
 
                 if (result.success) {
                     cachedProfiles = result.profiles || [];
+                    marriedProfiles = isAdminMode ? [] : (result.marriedProfiles || []);
                     if(!isAdminMode) localStorage.setItem(cacheKey, JSON.stringify(cachedProfiles));
                     try {
                         renderDashboardUi(cachedProfiles, localStorage.getItem('active_profile_uid'), false);
@@ -2326,6 +2327,47 @@ function closeTermsModal() {
             box.classList.remove('hidden');
         }
 
+        // 🟢 [2026-12-27] العودة بعد الزواج (القسم 44 في الخادم): كان ملف «تم الزواج» يختفي فيُفتح نموذج تسجيل جديد وتعود صاحبته بلا علم الإدارة.
+        // الآن تظهر بطاقته بزر «طلب إعادة فتح الحساب» والقرار للإدارة، ويُعاد فتح الملف نفسه. إن كان للحساب ملفات أخرى تظهر البطاقة أسفلها.
+        let marriedProfiles = [];
+        function marriedPanelBlocksForm() { return !isAdminMode && marriedProfiles.length > 0 && !(cachedProfiles && cachedProfiles.length); }
+        function renderMarriedPanel(only) {
+            const dash = document.getElementById('dashboardSection'); if (!dash) return;
+            let box = document.getElementById('marriedPanel');
+            if (isAdminMode || !marriedProfiles.length) { if (box) box.remove(); return; }
+            if (!box) { box = document.createElement('div'); box.id = 'marriedPanel'; box.className = 'w-full max-w-sm mx-auto mt-6 px-2 flex flex-col gap-3 fade-in'; dash.appendChild(box); }
+            const content = document.getElementById('dashboardContent'); if (content && only) content.classList.add('hidden');
+            const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+            box.innerHTML = marriedProfiles.map((m, i) => {
+                const st = m.requestStatus || '';
+                let body;
+                if (st === 'بانتظار الإدارة') body = '<p class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3 leading-relaxed">⏳ طلبك لدى الإدارة، وسيصلك الرد عبر الواتساب.</p>';
+                else if (st === 'بانتظار السداد') body = `<p class="text-xs font-bold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-xl p-3 leading-relaxed">يُعاد فتح حسابكم بعد سداد <b>${esc(m.amount)} ريال</b>. أرسلنا لكم التفاصيل وبيانات السداد عبر الواتساب.</p>`;
+                else body = (st === 'مرفوض' ? '<p class="text-[11px] font-bold text-rose-700 mb-2">لم تتم الموافقة على طلبك السابق.</p>' : '') +
+                    `<textarea id="reactNote${i}" maxlength="300" rows="2" placeholder="سبب الطلب (اختياري، تراه الإدارة فقط)" class="w-full border border-gray-300 rounded-xl p-2.5 text-xs mb-2"></textarea>
+                     <button type="button" onclick="submitReactivation(${i}, this)" class="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold py-3 rounded-xl shadow-sm text-sm">طلب إعادة فتح الحساب</button>`;
+                return `<div class="bg-white border border-gray-200 rounded-3xl shadow-sm p-5 text-center">
+                    <div class="text-3xl mb-1">💍</div>
+                    <h3 class="text-base font-black text-gray-900">${esc(m.name || 'ملفك')} · #${esc(m.refId)}</h3>
+                    <p class="text-sm font-black text-rose-700 mt-2">حسابكم موقوف لأنه مسجّل لدينا «تم الزواج»</p>
+                    <p class="text-xs text-gray-600 leading-relaxed mt-1 mb-3">لإعادة فتح الحساب يرجى التواصل مع إدارة الموقع بالضغط على الزر.</p>${body}
+                    <a href="https://wa.me/966590779236" target="_blank" rel="noopener" class="block mt-3 text-xs font-bold text-emerald-700 underline">مراسلة الإدارة عبر الواتساب</a></div>`;
+            }).join('') + (only ? '<button type="button" onclick="showMainForm()" class="w-full bg-white border border-gray-300 text-gray-700 font-bold py-2.5 rounded-xl text-xs">تسجيل فرد آخر من الأسرة</button>' : '');
+        }
+        async function submitReactivation(i, btn) {
+            const m = marriedProfiles[i]; if (!m || btn.disabled) return;
+            const old = btn.innerText; btn.disabled = true; btn.innerText = 'جاري الإرسال…';
+            const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 60000);
+            try {
+                const res = await fetch(SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'requestReactivation', phone: verifiedFullPhone, refId: m.refId, note: (document.getElementById('reactNote' + i) || {}).value || '' }), signal: ctrl.signal });
+                const r = JSON.parse(await res.text());
+                if (!r.success) { showMsgModal('تنبيه', r.message || 'تعذر إرسال الطلب.'); btn.disabled = false; btn.innerText = old; return; }
+                m.requestStatus = r.requestStatus; m.amount = r.amount;
+                renderMarriedPanel(marriedPanelBlocksForm());
+            } catch (e) { showMsgModal('تأخر الرد', 'لم يصل رد الخادم. اضغط الزر مرة أخرى، ولن يتكرر الطلب إن كان قد وصل.'); btn.disabled = false; btn.innerText = old; }
+            finally { clearTimeout(t); }
+        }
+
         function retryLoadDashboard() {
             const box = document.getElementById('profilesLoadError'); if (box) box.classList.add('hidden');
             isDashboardLoading = false;
@@ -2352,12 +2394,14 @@ function closeTermsModal() {
             if(!activeProfiles || activeProfiles.length === 0) {
                  if(!isSilentSync) {
                      localStorage.removeItem(`user_profiles_cache_${verifiedFullPhone}`);
-                     showMainForm();
+                     renderMarriedPanel(true);
+                     if (!marriedPanelBlocksForm()) showMainForm();
                  }
                  return;
             }
             
             profiles = activeProfiles;
+            renderMarriedPanel(false);
 
             let serverMain = profiles.find(p => p.isMain === true || p.isMain === "نعم" || p.isMain === "رئيسي");
             if(serverMain && !isAdminMode) { localStorage.setItem(`mainProfileUid_${verifiedFullPhone}`, getProfileUid(serverMain)); }
@@ -3114,12 +3158,13 @@ function closeTermsModal() {
                         if (autoText && autoBox) {
                             autoText.innerText = published ? 'ملفك منشور الآن ويظهر للمشتركين، ويمكنك البحث وإرسال طلبات التواصل مباشرة.'
                                 : stillActive ? 'تم حفظ تعديلاتك، وملفك معتمد وظاهر للمشتركين. لا حاجة لأي إجراء منك.'
+                                : result.heldAfterMarriage ? 'ملفك محفوظ وينتظر موافقة الإدارة قبل ظهوره للمشتركين، لوجود ملف سابق «تم الزواج» على نفس رقم الجوال. سيصلك الرد عبر الواتساب.'
                                 : heldFor.length ? `ملفك محفوظ، ولن يظهر للمشتركين حتى تراجعه الإدارة، لاشتباه وجود رقم أو حساب تواصل في: ${heldFor.join('، ')}.` + (result.profileStatus === 'جديد' ? ' لنشره مباشرة افتح «تعديل» واحذفه.' : ' ليعود ظاهراً مباشرة افتح «تعديل» واحذفه.')
                                 : 'تم إرسال ملفك تلقائياً إلى الإدارة للمراجعة والاعتماد. لا حاجة لأي إجراء إضافي منك الآن.';
                             autoText.className = 'text-[12px] font-bold leading-relaxed ' + (heldFor.length ? 'text-amber-800' : 'text-emerald-700');
                             autoBox.className = 'border rounded-xl p-2.5 mb-4 text-center ' + (heldFor.length ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200');
                         }
-                        if (wasAutoSent || published || stillActive || heldFor.length) {
+                        if (wasAutoSent || published || stillActive || heldFor.length || result.heldAfterMarriage) {
                             if(autoState) autoState.classList.remove('hidden');
                             if(manualState) manualState.classList.add('hidden');
                         } else {
@@ -3142,6 +3187,9 @@ function closeTermsModal() {
                     saveDraft(); closeTermsModal();
                     logout();
                     showMsgModal("أعد تأكيد رقمك", "لحماية حسابك نحتاج تأكيد رقمك برمز واتساب مرة واحدة. بياناتك محفوظة: أدخل رقمك نفسه واطلب الرمز، ثم اختر «استعادة» لتكمل من حيث توقفت.");
+                } else if (result.marriedBlocked && !isAdminMode) {
+                    // [2026-12-27] لديها ملف «تم الزواج»: تُعاد لشاشة «حسابكم موقوف» وزر طلب إعادة الفتح
+                    closeTermsModal(); showMsgModal("لديكم حساب سابق", result.message); loadDashboard();
                 } else { showMsgModal("ملاحظة من الخادم", result.message); }
             } catch(e) { 
                 console.error("Submit Error:", e);

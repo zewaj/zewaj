@@ -1409,6 +1409,9 @@
 
         function updateStatusBadgeDisplay(status, silent) {
             if (!status) return;
+            // [2026-12-27] حساب «تم الزواج» مفتوح على الجهاز من قبل: تُعرض شاشة «حسابكم موقوف» وزر طلب إعادة الفتح (في register.html) مرة كل فتح
+            if (status.includes('تم الزواج')) { if (!window.__marriedShown) { window.__marriedShown = true; loadIframe('register.html'); } }
+            else window.__marriedShown = false;
             noteStatusForApproval(status, silent);
             const userStatusEl = document.getElementById('heroUserStatus');
             if (!userStatusEl) return;
@@ -1947,6 +1950,8 @@
                 showToast("يرجى إكمال بيانات التسجيل أولاً لتتمكن من تصفح المنصة.");
                 url = 'register.html?action=add';
             }
+
+            if (phone && /activity|smart|packages/.test(url) && (safeLS('active_profile_status') || '').includes('تم الزواج')) url = 'register.html';
 
             let urlObj = new URL(url, window.location.origin + window.location.pathname);
             urlObj.searchParams.set('embedded', 'true'); 
