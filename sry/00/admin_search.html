@@ -90,8 +90,12 @@
                         <i class="fas fa-home text-indigo-600 w-5 text-center"></i><span class="flex-1 text-right">الرئيسية</span>
                     </a>
                     <button role="menuitem" onclick="closeAdminMenu(); openPackageRequests()" id="pkgreq-btn" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-amber-50 text-slate-700 text-sm font-bold">
-                        <i class="fas fa-gem text-amber-500 w-5 text-center"></i><span class="flex-1 text-right">الباقات وإعادة التفعيل</span>
+                        <i class="fas fa-gem text-amber-500 w-5 text-center"></i><span class="flex-1 text-right">طلبات الباقات</span>
                         <span id="pkgreq-badge" class="hidden bg-rose-500 text-white text-[10px] font-black min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center">0</span>
+                    </button>
+                    <button role="menuitem" onclick="closeAdminMenu(); openReturned()" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-purple-50 text-slate-700 text-sm font-bold">
+                        <span class="w-5 text-center">💍</span><span class="flex-1 text-right">العائدون بعد الزواج</span>
+                        <span id="react-badge" class="hidden bg-rose-500 text-white text-[10px] font-black min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center">0</span>
                     </button>
                     <a role="menuitem" href="admin_batch_register.html" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-emerald-50 text-slate-700 text-sm font-bold">
                         <i class="fas fa-users text-emerald-600 w-5 text-center"></i><span class="flex-1 text-right">تسجيل أسرة</span>
@@ -422,6 +426,7 @@
                     // ?open=pkgreq | bans: من قائمة ⋮ في admin.html (النافذتان مبنيتان هنا فقط)
                     const openParam = urlParams.get('open');
                     if (openParam === 'pkgreq') setTimeout(() => window.openPackageRequests(), 300);
+                    if (openParam === 'returned') setTimeout(() => window.openReturned(), 300);
                     if (openParam === 'bans') setTimeout(() => window.openBansList(), 300);
                 }
             } 
@@ -948,6 +953,56 @@
                 family.map(f => `<div class="text-[11px] font-bold text-slate-700 flex justify-between gap-2 py-0.5"><span class="truncate">#${escPkg(f.refId)} ${escPkg(f.relation || '')} · ${escPkg(f.unified || '')}</span><span class="shrink-0 text-slate-400">${escPkg(f.status)}</span></div>`).join('') + `</div>`;
         }
 
+        // ===== [2026-12-27] نموذج الحظر: لمن تذهب الرسالة وبأي صيغة، ثم شرط العودة، ثم معاينة حيّة. نسخة مطابقة في admin.html وadmin_search.html: عدّلهما معاً =====
+        const BAN_KINDS = {
+            terms: { label: 'مخالفة شروط المنصة', text: '' }, // فارغ = العبارة العامة من الخادم
+            married: { label: 'عودة بعد الزواج', text: 'نفيدكم بأنه تم إيقاف حسابكم في منصة أبو العنود للزواج، لأنه مسجّل لدينا زواجكم سابقاً عن طريق المنصة. والعودة بعد الزواج تكون بموافقة الإدارة، ويسعدنا خدمتكم من جديد بعد استيفاء المطلوب.' },
+            manual: { label: 'رسالة أكتبها بنفسي', text: '' }
+        };
+        const BAN_GENERAL_TEXT = 'نفيدكم بأنه تم إيقاف حسابكم في منصة أبو العنود للزواج لعدم الالتزام بشروط المنصة والتعهد.';
+        const banEl = id => document.getElementById(id), banPick = n => (document.querySelector('input[name=' + n + ']:checked') || {}).value;
+        function banFormHtml(info) {
+            const e = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+            const back = !!(info.marriedRefs || []).length, dues = Number(info.pastDues) || 0, hasPkg = !!(info.packages || []).length;
+            const kind = back ? 'married' : 'terms', cond = back && dues > 0 ? 'dues' : hasPkg ? 'package' : 'custom';
+            const field = 'w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold mb-3', title = 'text-[11px] font-black text-slate-700 mb-1';
+            const radio = (n, v, t, on, off) => `<label class="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer mb-1.5"><input type="radio" name="${n}" value="${v}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} onchange="banFormSync(${n === 'banKind'})" class="w-4 h-4 accent-rose-600"> ${t}</label>`;
+            return (back ? `<p class="text-[11px] font-black text-purple-700 bg-purple-50 border border-purple-200 rounded-lg px-2 py-1.5 mb-3">💍 على هذا الجوال ملف «تم الزواج»: ${info.marriedRefs.map(r => '#' + e(r)).join('، ')}${dues > 0 ? ' وعليه رسوم متبقية ' + e(dues) + ' ريال' : ''}</p>` : '') + `
+                <p class="${title}">سبب الإيقاف في رسالة العميل</p>
+                ${Object.keys(BAN_KINDS).map(k => radio('banKind', k, BAN_KINDS[k].label, k === kind)).join('')}
+                <textarea id="banMsg" rows="4" maxlength="900" oninput="banFormSync()" placeholder="اكتب نص الرسالة هنا. شرط العودة وبيانات السداد تُضاف تلقائياً بعده." class="${field} mt-1 leading-relaxed ${kind === 'terms' ? 'hidden' : ''}">${e(BAN_KINDS[kind].text)}</textarea>
+                <p class="${title} mt-2">شرط العودة (يظهر للعميل)</p>
+                ${radio('banCond', 'package', 'الاشتراك في باقة أختارها', cond === 'package', !hasPkg)}
+                <select id="banPkg" onchange="banFormSync()" class="${field}">${(info.packages || []).map(p => `<option value="${e(p.id)}" ${p.id === info.suggestedPackageId ? 'selected' : ''}>${e(p.name)} (${e(p.price)} ريال)</option>`).join('')}</select>
+                ${radio('banCond', 'dues', 'إتمام المبلغ القديم المتبقي', cond === 'dues')}
+                <input id="banAmount" type="text" inputmode="numeric" value="${dues > 0 ? e(dues) : ''}" oninput="banFormSync()" placeholder="المبلغ بالريال" class="${field}">
+                ${radio('banCond', 'custom', 'شرط أكتبه بنفسي', cond === 'custom')}
+                <input id="banCustom" type="text" oninput="banFormSync()" placeholder="مثلاً: التواصل مع الإدارة" class="${field}">
+                <p class="${title}">معاينة الرسالة</p>
+                <div id="banPreview" class="whitespace-pre-line bg-emerald-50 border border-emerald-200 rounded-xl p-3 mb-3 text-[11px] font-bold text-slate-700 leading-relaxed"></div>
+                <label class="block ${title}">ملاحظة داخلية (لا يراها العميل)</label>
+                <input id="banReason" type="text" placeholder="اختياري" class="${field}">
+                <label class="flex items-center gap-2 text-[11px] font-bold text-slate-600 cursor-pointer mb-3"><input type="checkbox" id="banNotify" checked class="w-4 h-4 accent-rose-600"> إرسال الرسالة للعميل عبر الواتساب</label>`;
+        }
+        function banFormRead(info) {
+            const kind = banPick('banKind') || 'terms', condType = banPick('banCond') || 'custom', msgText = kind === 'terms' ? '' : banEl('banMsg').value.trim();
+            const pkg = (info.packages || []).find(p => p.id === banEl('banPkg').value), amount = banEl('banAmount').value.trim(), condText = banEl('banCustom').value.trim();
+            const num = Number(amount.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[,،\s]/g, ''));
+            const condLabel = condType === 'package' ? (pkg ? 'الاشتراك في «' + pkg.name + '» (' + pkg.price + ' ريال)' : '') : condType === 'dues' ? (num > 0 ? 'استكمال المبلغ المتبقي عليكم من الزواج السابق (' + num + ' ريال)' : '') : condText;
+            const error = kind !== 'terms' && !msgText ? 'اكتب نص الرسالة' : condLabel ? '' : condType === 'dues' ? 'اكتب المبلغ المتبقي بالريال' : condType === 'package' ? 'اختر الباقة' : 'اكتب شرط العودة';
+            return { error, condLabel, pay: condType === 'package' ? Number((pkg || {}).price) || 0 : condType === 'dues' ? num || 0 : 0, notify: banEl('banNotify').checked,
+                payload: { reason: banEl('banReason').value.trim() || (kind === 'married' ? BAN_KINDS.married.label : ''), condType, packageId: pkg ? pkg.id : '', condText, amount: num || '', msgText, notify: banEl('banNotify').checked } };
+        }
+        function banFormSync(kindChanged) {
+            const info = window.banFormInfo; if (!info || !banEl('banMsg')) return;
+            const kind = banPick('banKind'), cond = banPick('banCond');
+            if (kindChanged) banEl('banMsg').value = BAN_KINDS[kind].text;
+            banEl('banMsg').classList.toggle('hidden', kind === 'terms');
+            [['banPkg', 'package'], ['banAmount', 'dues'], ['banCustom', 'custom']].forEach(x => banEl(x[0]).classList.toggle('hidden', cond !== x[1]));
+            const r = banFormRead(info);
+            banEl('banPreview').textContent = (kind === 'terms' ? BAN_GENERAL_TEXT : banEl('banMsg').value.trim() || '…') + '\n\nلإعادة تفعيل الحساب يلزم: ' + (r.condLabel || '…') + (r.pay ? '\n\nالمبلغ: ' + r.pay + ' ريال، ثم حسابات السداد' : '') + '\n\nرابط التواصل مع الوسيط';
+        }
+
         window.actionBanAccount = async function(refId) {
             openModal('حظر الحساب', '<div class="py-10 flex justify-center"><div class="loader border-rose-600 border-t-transparent w-8 h-8 border-4"></div></div>', '', 'p-4 w-full');
             try {
@@ -964,23 +1019,16 @@
                         </div>
                         <input type="text" id="unban-note" placeholder="ملاحظة الرفع (مثلاً: سدّد خارج المنصة)" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold mb-2">
                         <label class="flex items-center gap-2 text-[11px] font-bold text-slate-600 cursor-pointer mb-1"><input type="checkbox" id="unban-notify" checked class="w-4 h-4 accent-emerald-600"> إرسال رسالة واتساب للعميل بإعادة التفعيل</label>
-                        <p class="text-[10px] text-slate-400 font-bold">إن كان الشرط باقة فتفعيلها من «طلبات الباقات» أو «إضافة باقة» يرفع الحظر تلقائياً، ولا حاجة للرفع اليدوي.</p>`,
+                        <p class="text-[10px] text-slate-400 font-bold">إن كان الشرط باقة فتفعيلها من «طلبات الباقات» أو «إضافة باقة» يرفع الحظر تلقائياً، ولا حاجة للرفع اليدوي. وإن كان مبلغاً من زواج سابق فارفع الحظر بعد استلامه، ثم علّمه «تم الاستلام» من تبويب «التحصيل» في المراسلات.</p>`,
                         `<button onclick="closeModal()" class="flex-1 bg-slate-100 text-slate-600 py-3 rounded-xl font-bold text-sm">إغلاق</button><button onclick="submitUnban(this)" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-3 rounded-xl font-black text-sm">رفع الحظر يدوياً</button>`, 'p-4 w-full');
                     return;
                 }
 
-                const pkgOptions = (info.packages || []).map(p => `<option value="${escPkg(p.id)}" ${p.id === info.suggestedPackageId ? 'selected' : ''}>${escPkg(p.name)} (${escPkg(p.price)} ريال)</option>`).join('');
-                openModal('حظر الحساب', head + past + banFamilyHtml(info.family) + `
-                    <label class="block text-[11px] font-black text-slate-700 mb-1">سبب الحظر (داخلي، لا يراه العميل)</label>
-                    <textarea id="ban-reason" rows="2" placeholder="مثلاً: تزوّج ولم يسدّد رسوم التوفيق" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold mb-3"></textarea>
-                    <p class="text-[11px] font-black text-slate-700 mb-1">شرط العودة (يظهر للعميل)</p>
-                    <label class="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer mb-1"><input type="radio" name="ban-cond" value="package" ${pkgOptions ? 'checked' : 'disabled'} class="w-4 h-4 accent-rose-600"> الاشتراك في باقة ${info.isSpecial ? '<span class="text-[10px] text-purple-600">(اشتراطات خاصة)</span>' : ''}</label>
-                    <select id="ban-package" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold mb-3">${pkgOptions}</select>
-                    <label class="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer mb-1"><input type="radio" name="ban-cond" value="custom" ${pkgOptions ? '' : 'checked'} class="w-4 h-4 accent-rose-600"> شرط آخر أحدده (مبلغ أو مطلوب)</label>
-                    <input type="text" id="ban-custom" placeholder="مثلاً: سداد رسوم التوفيق 3000 ريال" onfocus="document.querySelector('input[name=ban-cond][value=custom]').checked = true" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold mb-3">
-                    <label class="flex items-center gap-2 text-[11px] font-bold text-slate-600 cursor-pointer"><input type="checkbox" id="ban-notify" checked class="w-4 h-4 accent-rose-600"> إرسال رسالة واتساب للعميل بالحظر وشرط العودة</label>
+                window.banFormInfo = info;
+                openModal('حظر الحساب', head + past + banFamilyHtml(info.family) + banFormHtml(info) + `
                     <p class="text-[10px] text-slate-400 font-bold mt-2 leading-relaxed">الطلبات التي لم يُردّ عليها على ملفاته تُغلق وتُعاد نقاط أصحابها، والمحادثات الجارية تبقى وعليها شارة في لوحة المراسلات. رصيده لا يُمسّ. والباقة تُمنح كاملة عند السداد، ويمكنك تعديلها بعدها من «باقات هذا العميل».</p>`,
                     `<button onclick="closeModal()" class="flex-1 bg-slate-100 text-slate-600 py-3 rounded-xl font-bold text-sm">إلغاء</button><button onclick="submitBan(this)" class="flex-1 bg-rose-600 hover:bg-rose-700 text-white py-3 rounded-xl font-black text-sm">تأكيد الحظر</button>`, 'p-4 w-full');
+                banFormSync();
             } catch (e) {
                 document.getElementById('modal-body').innerHTML = `<p class="text-center text-sm text-rose-600 font-bold py-8">تعذر التحميل: ${escPkg(e.message)}</p>`;
             }
@@ -1043,18 +1091,15 @@
 
         window.submitBan = async function(btn) {
             const info = window.banState; if (!info) return;
-            const condType = (document.querySelector('input[name=ban-cond]:checked') || {}).value || 'custom';
-            const packageId = document.getElementById('ban-package').value;
-            const condText = document.getElementById('ban-custom').value.trim();
-            if (condType === 'custom' && !condText) return showToast('اكتب شرط العودة', 'error');
-            if (!confirm('تأكيد حظر هذا الحساب بكل ملفاته؟')) return;
+            const f = banFormRead(info);
+            if (f.error) return showToast(f.error, 'error');
+            if (!confirm('تأكيد حظر هذا الحساب بكل ملفاته؟' + (f.notify ? ' وتصل العميل الرسالة الظاهرة في المعاينة.' : ' بلا رسالة واتساب.'))) return;
             setBtnLoading(btn, true, '');
             try {
                 const opId = 'ban_' + Date.now() + '_' + Math.floor(Math.random() * 100000); // يمنع تكرار الحظر والرسالة عند إعادة apiCall للمحاولة
-                const res = await apiCall({ action: 'adminBanAccount', refId: info.refId, reason: document.getElementById('ban-reason').value.trim(), condType: condType, packageId: packageId, condText: condText, notify: document.getElementById('ban-notify').checked, opId: opId, adminToken: state.adminToken }, 1, SLOW_ACTION_TIMEOUT);
+                const res = await apiCall({ action: 'adminBanAccount', refId: info.refId, ...f.payload, opId: opId, adminToken: state.adminToken }, 1, SLOW_ACTION_TIMEOUT);
                 showToast(res.message || 'تم حظر الحساب');
-                const pkg = (info.packages || []).find(p => p.id === packageId);
-                markPhoneBanState(info.phone, true, condType === 'package' && pkg ? ('الاشتراك في ' + pkg.name) : condText);
+                markPhoneBanState(info.phone, true, f.condLabel);
                 closeModal(); renderResults();
             } catch (e) { showToast(e.message, 'error'); setBtnLoading(btn, false, 'تأكيد الحظر'); }
         };
@@ -1425,8 +1470,9 @@
         }
 
         // شارة طلبات الباقات: داخل القائمة ⋮ وعلى زرها معاً
-        function setPkgBadge(n) {
-            ['pkgreq-badge', 'pkgreq-dot'].forEach(id => { const b = document.getElementById(id); if (b) { b.innerText = n; b.classList.toggle('hidden', n === 0); } });
+        function setPkgBadge(res) {
+            const pk = (res.pending || []).length, rt = (res.reactivations || []).length;
+            [['pkgreq-badge', pk], ['react-badge', rt], ['pkgreq-dot', pk + rt]].forEach(([id, n]) => { const b = document.getElementById(id); if (b) { b.innerText = n; b.classList.toggle('hidden', n === 0); } });
         }
 
         // قائمة ⋮ في الرأس: تُغلق بالضغط خارجها أو بـ Esc
@@ -1458,17 +1504,16 @@
         window.refreshPackageRequestsBadge = async function() {
             try {
                 const res = await apiCall({ action: 'adminGetPackageRequests', adminToken: state.adminToken });
-                setPkgBadge((res.pending || []).length + (res.reactivations || []).length);
+                setPkgBadge(res);
             } catch (e) { /* الشارة اختيارية: نتجاهل الفشل */ }
         };
 
         window.openPackageRequests = async function() {
-            openModal('طلبات الباقات وإعادة التفعيل', '<div class="py-10 flex justify-center"><div class="loader border-indigo-600 border-t-transparent w-8 h-8 border-4"></div></div>', '', 'p-4 w-full');
+            openModal('طلبات الباقات', '<div class="py-10 flex justify-center"><div class="loader border-indigo-600 border-t-transparent w-8 h-8 border-4"></div></div>', '', 'p-4 w-full');
             try {
                 const res = await apiCall({ action: 'adminGetPackageRequests', adminToken: state.adminToken });
                 const pending = res.pending || []; const recent = res.recent || [];
-                const react = res.reactivations || []; window.reactItems = react;
-                setPkgBadge(pending.length + react.length);
+                setPkgBadge(res);
                 const isRewardReq = r => String(r.packageName || '').indexOf('🎁') === 0; // مكافأة إحالة (باقة مجانية) لا تنتظر سداداً
                 const card = r => `
                     <div class="bg-white border ${isRewardReq(r) ? 'border-emerald-300' : 'border-slate-200'} rounded-2xl p-3 shadow-sm">
@@ -1483,13 +1528,21 @@
                         </div>
                     </div>`;
                 const recentHtml = recent.length ? `<p class="text-[10px] font-black text-slate-400 mt-4 mb-1 text-center">آخر ما عولج</p>` + recent.map(r => `<div class="text-[10px] text-slate-500 font-bold flex justify-between bg-white/60 border border-slate-100 rounded-lg px-2 py-1.5 mb-1"><span>${escPkg(r.packageName)} · #${escPkg(r.refId)}</span><span>${escPkg(r.status)}</span></div>`).join('') : '';
-                document.getElementById('modal-body').innerHTML = reactSectionHtml(react) + `<div class="flex flex-col gap-2">${pending.length ? pending.map(card).join('') : '<p class="text-center text-sm text-slate-400 font-bold py-8">لا توجد طلبات بانتظار السداد.</p>'}</div>${recentHtml}`;
+                document.getElementById('modal-body').innerHTML = `<div class="flex flex-col gap-2">${pending.length ? pending.map(card).join('') : '<p class="text-center text-sm text-slate-400 font-bold py-8">لا توجد طلبات بانتظار السداد.</p>'}</div>${recentHtml}`;
             } catch (e) {
                 document.getElementById('modal-body').innerHTML = `<p class="text-center text-sm text-rose-600 font-bold py-8">تعذر التحميل: ${escPkg(e.message)}</p>`;
             }
         };
 
         // 💍 [2026-12-27] العودة بعد الزواج (القسم 44 في الخادم): استعادة ملف «تم الزواج»، أو ملف جديد على جوال عليه ملف متزوج. لا يُفعَّل شيء بلا قرار.
+        window.openReturned = async function() {
+            openModal('العائدون بعد الزواج', '<div class="py-10 flex justify-center"><div class="loader border-indigo-600 border-t-transparent w-8 h-8 border-4"></div></div>', '', 'p-4 w-full');
+            try {
+                const res = await apiCall({ action: 'adminGetPackageRequests', adminToken: state.adminToken }, 1, 60000);
+                window.reactItems = res.reactivations || []; setPkgBadge(res);
+                document.getElementById('modal-body').innerHTML = (reactItems.length ? '' : '<p class="text-center text-sm text-slate-400 font-bold py-8">لا توجد طلبات تنتظر قرارك.</p>') + reactSectionHtml(reactItems);
+            } catch (e) { document.getElementById('modal-body').innerHTML = `<p class="text-center text-sm text-rose-600 font-bold py-8">تعذر التحميل: ${escPkg(e.message)}</p>`; }
+        };
         function reactSectionHtml(list) {
             const card = (r, i) => {
                 const isNew = r.type === 'ملف جديد', pay = r.status === 'بانتظار السداد';
@@ -1536,7 +1589,7 @@
                 const res = await apiCall({ action: 'adminResolveReactivation', reqId: r.reqId, decision, packageId: pkg ? pkg.id : '', opId, adminToken: state.adminToken }, 3, 60000);
                 showToast(res.message);
             } catch (e) { showToast(e.message, 'error'); }
-            window.openPackageRequests();
+            window.openReturned();
         };
         window.openMarriedReturned = async function() {
             openModal('عادوا بعد «تم الزواج»', '<div class="py-10 flex justify-center"><div class="loader border-indigo-600 border-t-transparent w-8 h-8 border-4"></div></div>', '', 'p-4 w-full');

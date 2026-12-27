@@ -97,6 +97,12 @@
     <span><b class="block text-sm">ملفات تحتاج مراجعتك</b><span class="text-[11px] opacity-80">عدّلها أصحابها واشتُبه بوجود رقم أو حساب تواصل فيها، ومحجوبة حتى تعتمدها</span></span>
     <span class="num" data-k="review">0</span>
   </a>
+  <!-- 💍 [2026-12-27] القسم 44 في الخادم: طلبات إعادة فتح ملف «تم الزواج»، والملفات الجديدة على جوال عليه ملف متزوج، وكشف من عادوا سابقاً -->
+  <a href="admin_search.html?open=returned" class="wide bg-purple-50 text-purple-800 border border-purple-200 mt-2.5">
+    <span class="text-xl">💍</span>
+    <span><b class="block text-sm">العائدون بعد الزواج</b><span class="text-[11px] opacity-80">طلبات إعادة فتح الحساب تنتظر قرارك، وكشف من عادوا بملف جديد</span></span>
+    <span class="num" data-k="reactivations">0</span>
+  </a>
   <div class="grid grid-cols-2 gap-2.5 mt-2.5">
     <!-- [2026-11-06] «مسجلون جدد» = كل ملف حالته «جديد» لم تغيّرها بعد (أياً كان يوم تسجيله)؛ ما نشرته ينتقل إلى «ملفات نشر».
          [2026-12-18] التسجيل السليم يُنشر آلياً، فلا يبقى هنا إلا ما اشتُبه بوجود وسيلة تواصل فيه -->
@@ -128,7 +134,7 @@
   </div>
   <div class="grid grid-cols-2 gap-2.5 mt-2.5">
     <a href="admin_search.html?open=pkgreq" class="wide bg-white border border-slate-200 !p-3">
-      <i class="fas fa-gem text-amber-500"></i><span class="text-xs font-bold text-slate-600">الباقات وإعادة التفعيل</span>
+      <i class="fas fa-gem text-amber-500"></i><span class="text-xs font-bold text-slate-600">طلبات الباقات</span>
       <span class="num !text-xl text-slate-800" data-k="packages">0</span>
     </a>
     <a href="admin.html?filter=acquaintance" class="wide bg-white border border-slate-200 !p-3">
@@ -248,7 +254,7 @@ async function legacySummary() {
   return { success: true, legacy: true, builtAt: Date.now(),
     messages: dash && dash.success ? countMessages(dash.requests) : null,
     profiles: pend && pend.success ? splitPending(pend.results || []) : null,
-    packages: pkg && pkg.success ? (pkg.pending || []).length + (pkg.reactivations || []).length : null, bans: null };
+    packages: pkg && pkg.success ? (pkg.pending || []).length : null, reactivations: pkg && pkg.success ? (pkg.reactivations || []).length : null, bans: null };
 }
 
 function setNum(k, v, flash) {
@@ -268,6 +274,7 @@ function render(sum, fromCache) {
   setNum('publish', sum.profiles && p.publish !== undefined ? p.publish : null, fl);
   setNum('newAll', sum.profiles && p.newAll !== undefined ? p.newAll : null, fl);
   setNum('packages', sum.packages === undefined ? null : sum.packages, fl);
+  setNum('reactivations', sum.reactivations === undefined ? null : sum.reactivations, fl);
   setNum('courtship', sum.messages && m.courtship !== undefined ? m.courtship : null, fl); // خادم قبل 2026-11-06 ← «—»
   setNum('collect', sum.messages && m.collect !== undefined ? m.collect : null, fl); // خادم قبل 2026-11-25 ← «—»
   document.getElementById('collectSub').textContent = sum.messages && m.collect ? `المتبقي ${(m.collectSum || 0).toLocaleString('en-US')} ريال` : 'زيجات لم يكتمل سداد رسومها';
@@ -423,7 +430,7 @@ function showHome() {
   document.getElementById('loginView').classList.add('hidden');
   document.getElementById('homeView').classList.remove('hidden');
   let cached = null; try { cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); } catch (e) {}
-  if (cached) render(cached, true); else ['action','outcome','newAll','review','publish','active','contact','packages','courtship','collect'].forEach(k => setNum(k, undefined));
+  if (cached) render(cached, true); else ['action','outcome','newAll','review','publish','active','contact','packages','reactivations','courtship','collect'].forEach(k => setNum(k, undefined));
   markReady();
   load(false, true);
   waPauseLoad();

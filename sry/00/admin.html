@@ -126,8 +126,12 @@
                             <span class="w-5 text-center">🏠</span><span class="flex-1 text-right">الرئيسية</span>
                         </a>
                         <a role="menuitem" href="admin_search.html?open=pkgreq" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-amber-50 text-slate-700 text-sm font-bold">
-                            <span class="w-5 text-center">💎</span><span class="flex-1 text-right">الباقات وإعادة التفعيل</span>
+                            <span class="w-5 text-center">💎</span><span class="flex-1 text-right">طلبات الباقات</span>
                             <span id="pkgreq-badge" class="hidden bg-rose-500 text-white text-[10px] font-bold min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center">0</span>
+                        </a>
+                        <a role="menuitem" href="admin_search.html?open=returned" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-purple-50 text-slate-700 text-sm font-bold">
+                            <span class="w-5 text-center">💍</span><span class="flex-1 text-right">العائدون بعد الزواج</span>
+                            <span id="react-badge" class="hidden bg-rose-500 text-white text-[10px] font-bold min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center">0</span>
                         </a>
                         <a role="menuitem" href="admin_batch_register.html" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-emerald-50 text-slate-700 text-sm font-bold">
                             <span class="w-5 text-center">👥</span><span class="flex-1 text-right">تسجيل أسرة</span>
@@ -561,8 +565,8 @@
             if (!state.adminToken) return;
             try {
                 const res = await fetch(SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'adminGetPackageRequests', adminToken: state.adminToken }) });
-                const j = JSON.parse(await res.text()) || {}, n = (j.pending || []).length + (j.reactivations || []).length;
-                ['pkgreq-badge', 'pkgreq-dot'].forEach(id => { const b = document.getElementById(id); if (b) { b.innerText = n; b.classList.toggle('hidden', n === 0); } });
+                const j = JSON.parse(await res.text()) || {}, pk = (j.pending || []).length, rt = (j.reactivations || []).length;
+                [['pkgreq-badge', pk], ['react-badge', rt], ['pkgreq-dot', pk + rt]].forEach(([id, n]) => { const b = document.getElementById(id); if (b) { b.innerText = n; b.classList.toggle('hidden', n === 0); } });
             } catch (e) {}
         }
 
@@ -2981,6 +2985,56 @@
             qaRun(label, payload, undo, 90000);
         }
 
+        // ===== [2026-12-27] نموذج الحظر: لمن تذهب الرسالة وبأي صيغة، ثم شرط العودة، ثم معاينة حيّة. نسخة مطابقة في admin.html وadmin_search.html: عدّلهما معاً =====
+        const BAN_KINDS = {
+            terms: { label: 'مخالفة شروط المنصة', text: '' }, // فارغ = العبارة العامة من الخادم
+            married: { label: 'عودة بعد الزواج', text: 'نفيدكم بأنه تم إيقاف حسابكم في منصة أبو العنود للزواج، لأنه مسجّل لدينا زواجكم سابقاً عن طريق المنصة. والعودة بعد الزواج تكون بموافقة الإدارة، ويسعدنا خدمتكم من جديد بعد استيفاء المطلوب.' },
+            manual: { label: 'رسالة أكتبها بنفسي', text: '' }
+        };
+        const BAN_GENERAL_TEXT = 'نفيدكم بأنه تم إيقاف حسابكم في منصة أبو العنود للزواج لعدم الالتزام بشروط المنصة والتعهد.';
+        const banEl = id => document.getElementById(id), banPick = n => (document.querySelector('input[name=' + n + ']:checked') || {}).value;
+        function banFormHtml(info) {
+            const e = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+            const back = !!(info.marriedRefs || []).length, dues = Number(info.pastDues) || 0, hasPkg = !!(info.packages || []).length;
+            const kind = back ? 'married' : 'terms', cond = back && dues > 0 ? 'dues' : hasPkg ? 'package' : 'custom';
+            const field = 'w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold mb-3', title = 'text-[11px] font-black text-slate-700 mb-1';
+            const radio = (n, v, t, on, off) => `<label class="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer mb-1.5"><input type="radio" name="${n}" value="${v}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} onchange="banFormSync(${n === 'banKind'})" class="w-4 h-4 accent-rose-600"> ${t}</label>`;
+            return (back ? `<p class="text-[11px] font-black text-purple-700 bg-purple-50 border border-purple-200 rounded-lg px-2 py-1.5 mb-3">💍 على هذا الجوال ملف «تم الزواج»: ${info.marriedRefs.map(r => '#' + e(r)).join('، ')}${dues > 0 ? ' وعليه رسوم متبقية ' + e(dues) + ' ريال' : ''}</p>` : '') + `
+                <p class="${title}">سبب الإيقاف في رسالة العميل</p>
+                ${Object.keys(BAN_KINDS).map(k => radio('banKind', k, BAN_KINDS[k].label, k === kind)).join('')}
+                <textarea id="banMsg" rows="4" maxlength="900" oninput="banFormSync()" placeholder="اكتب نص الرسالة هنا. شرط العودة وبيانات السداد تُضاف تلقائياً بعده." class="${field} mt-1 leading-relaxed ${kind === 'terms' ? 'hidden' : ''}">${e(BAN_KINDS[kind].text)}</textarea>
+                <p class="${title} mt-2">شرط العودة (يظهر للعميل)</p>
+                ${radio('banCond', 'package', 'الاشتراك في باقة أختارها', cond === 'package', !hasPkg)}
+                <select id="banPkg" onchange="banFormSync()" class="${field}">${(info.packages || []).map(p => `<option value="${e(p.id)}" ${p.id === info.suggestedPackageId ? 'selected' : ''}>${e(p.name)} (${e(p.price)} ريال)</option>`).join('')}</select>
+                ${radio('banCond', 'dues', 'إتمام المبلغ القديم المتبقي', cond === 'dues')}
+                <input id="banAmount" type="text" inputmode="numeric" value="${dues > 0 ? e(dues) : ''}" oninput="banFormSync()" placeholder="المبلغ بالريال" class="${field}">
+                ${radio('banCond', 'custom', 'شرط أكتبه بنفسي', cond === 'custom')}
+                <input id="banCustom" type="text" oninput="banFormSync()" placeholder="مثلاً: التواصل مع الإدارة" class="${field}">
+                <p class="${title}">معاينة الرسالة</p>
+                <div id="banPreview" class="whitespace-pre-line bg-emerald-50 border border-emerald-200 rounded-xl p-3 mb-3 text-[11px] font-bold text-slate-700 leading-relaxed"></div>
+                <label class="block ${title}">ملاحظة داخلية (لا يراها العميل)</label>
+                <input id="banReason" type="text" placeholder="اختياري" class="${field}">
+                <label class="flex items-center gap-2 text-[11px] font-bold text-slate-600 cursor-pointer mb-3"><input type="checkbox" id="banNotify" checked class="w-4 h-4 accent-rose-600"> إرسال الرسالة للعميل عبر الواتساب</label>`;
+        }
+        function banFormRead(info) {
+            const kind = banPick('banKind') || 'terms', condType = banPick('banCond') || 'custom', msgText = kind === 'terms' ? '' : banEl('banMsg').value.trim();
+            const pkg = (info.packages || []).find(p => p.id === banEl('banPkg').value), amount = banEl('banAmount').value.trim(), condText = banEl('banCustom').value.trim();
+            const num = Number(amount.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[,،\s]/g, ''));
+            const condLabel = condType === 'package' ? (pkg ? 'الاشتراك في «' + pkg.name + '» (' + pkg.price + ' ريال)' : '') : condType === 'dues' ? (num > 0 ? 'استكمال المبلغ المتبقي عليكم من الزواج السابق (' + num + ' ريال)' : '') : condText;
+            const error = kind !== 'terms' && !msgText ? 'اكتب نص الرسالة' : condLabel ? '' : condType === 'dues' ? 'اكتب المبلغ المتبقي بالريال' : condType === 'package' ? 'اختر الباقة' : 'اكتب شرط العودة';
+            return { error, condLabel, pay: condType === 'package' ? Number((pkg || {}).price) || 0 : condType === 'dues' ? num || 0 : 0, notify: banEl('banNotify').checked,
+                payload: { reason: banEl('banReason').value.trim() || (kind === 'married' ? BAN_KINDS.married.label : ''), condType, packageId: pkg ? pkg.id : '', condText, amount: num || '', msgText, notify: banEl('banNotify').checked } };
+        }
+        function banFormSync(kindChanged) {
+            const info = window.banFormInfo; if (!info || !banEl('banMsg')) return;
+            const kind = banPick('banKind'), cond = banPick('banCond');
+            if (kindChanged) banEl('banMsg').value = BAN_KINDS[kind].text;
+            banEl('banMsg').classList.toggle('hidden', kind === 'terms');
+            [['banPkg', 'package'], ['banAmount', 'dues'], ['banCustom', 'custom']].forEach(x => banEl(x[0]).classList.toggle('hidden', cond !== x[1]));
+            const r = banFormRead(info);
+            banEl('banPreview').textContent = (kind === 'terms' ? BAN_GENERAL_TEXT : banEl('banMsg').value.trim() || '…') + '\n\nلإعادة تفعيل الحساب يلزم: ' + (r.condLabel || '…') + (r.pay ? '\n\nالمبلغ: ' + r.pay + ' ريال، ثم حسابات السداد' : '') + '\n\nرابط التواصل مع الوسيط';
+        }
+
         async function qaOpenBan() {
             const c = qaCtx; if (!c) return;
             qaShell(`<div class="bg-rose-600 px-4 py-3"><h3 class="text-white font-black text-sm">🚫 حظر الحساب — ملف #${qaEsc(c.refId)}</h3></div><div class="p-8 text-center text-xs font-bold text-slate-500 animate-pulse">جارٍ تحميل بيانات الحظر...</div>`);
@@ -2998,35 +3052,23 @@
                     <button onclick="qaSubmitUnban()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl py-3 text-xs font-black">رفع الحظر</button></div>`);
                 return;
             }
-            const opts = (info.packages || []).map(p => `<option value="${qaEsc(p.id)}" ${p.id === info.suggestedPackageId ? 'selected' : ''}>${qaEsc(p.name)} (${qaEsc(p.price)} ريال)</option>`).join('');
-            qaShell(`<div class="bg-rose-600 px-4 py-3 flex justify-between"><h3 class="text-white font-black text-sm">🚫 حظر الحساب</h3><button onclick="qaRenderMain()" class="text-white/80 text-lg leading-none">✕</button></div><div class="p-4">${head}${family}
-                <label class="block text-[11px] font-black text-slate-700 mb-1">سبب الحظر (داخلي، لا يراه العميل)</label>
-                <textarea id="qaBanReason" rows="2" placeholder="مثلاً: تزوّج ولم يسدّد رسوم التوفيق" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold mb-3"></textarea>
-                <p class="text-[11px] font-black text-slate-700 mb-1">شرط العودة (يظهر للعميل)</p>
-                <label class="flex items-center gap-2 text-xs font-bold text-slate-700 mb-1"><input type="radio" name="qaCond" value="package" ${opts ? 'checked' : 'disabled'} class="w-4 h-4 accent-rose-600"> الاشتراك في باقة</label>
-                <select id="qaBanPkg" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold mb-3">${opts}</select>
-                <label class="flex items-center gap-2 text-xs font-bold text-slate-700 mb-1"><input type="radio" name="qaCond" value="custom" ${opts ? '' : 'checked'} class="w-4 h-4 accent-rose-600"> شرط آخر (مبلغ أو مطلوب)</label>
-                <input id="qaBanCustom" type="text" placeholder="مثلاً: سداد رسوم التوفيق 3000 ريال" onfocus="document.querySelector('input[name=qaCond][value=custom]').checked = true" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold mb-3">
-                <label class="flex items-center gap-2 text-[11px] font-bold text-slate-600 mb-3"><input id="qaBanNotify" type="checkbox" checked class="w-4 h-4 accent-rose-600"> إرسال واتساب للعميل بالحظر وشرط العودة</label>
+            window.banFormInfo = info;
+            qaShell(`<div class="bg-rose-600 px-4 py-3 flex justify-between"><h3 class="text-white font-black text-sm">🚫 حظر الحساب</h3><button onclick="qaRenderMain()" class="text-white/80 text-lg leading-none">✕</button></div><div class="p-4">${head}${family}${banFormHtml(info)}
                 <button id="qaBanBtn" onclick="qaSubmitBan()" class="w-full bg-rose-600 hover:bg-rose-700 text-white rounded-xl py-3 text-xs font-black">تأكيد الحظر</button></div>`);
+            banFormSync();
         }
 
         function qaSubmitBan() {
             const c = qaCtx; if (!c || !c.banInfo) return;
             const info = c.banInfo;
-            const condType = (document.querySelector('input[name=qaCond]:checked') || {}).value || 'custom';
-            const custom = document.getElementById('qaBanCustom').value.trim();
-            if (condType === 'custom' && !custom) { qaToast('اكتب شرط العودة', 'error'); return; }
-            const payload = {
-                action: 'adminBanAccount', refId: info.refId, reason: document.getElementById('qaBanReason').value.trim(), condType: condType,
-                packageId: document.getElementById('qaBanPkg').value, condText: custom, notify: document.getElementById('qaBanNotify').checked,
-                opId: 'ban_' + Date.now() + '_' + Math.floor(Math.random() * 100000), adminToken: state.adminToken
-            };
-            qaConfirmScreen('🚫 تأكيد حظر الحساب', 'سيُحظر الجوال ' + info.phone + ' بكل ملفاته (' + (info.family || []).length + ').' + (payload.notify ? ' وتُرسل للعميل رسالة واتساب بالحظر وشرط العودة.' : ' بدون رسالة واتساب.'), 'نعم، احظر', () => {
-                const undo = qaPatchLocal(c.refId, info.phone, { banned: true });
-                qaCloseModal();
-                qaRun('حظر الحساب ' + info.phone, payload, undo, 90000);
-            });
+            const f = banFormRead(info);
+            if (f.error) { qaToast(f.error, 'error'); return; }
+            const payload = { action: 'adminBanAccount', refId: info.refId, ...f.payload, opId: 'ban_' + Date.now() + '_' + Math.floor(Math.random() * 100000), adminToken: state.adminToken };
+            // تأكيد المتصفح لا شاشة بديلة: التراجع يُبقي نص الرسالة المكتوب
+            if (!confirm('سيُحظر الجوال ' + info.phone + ' بكل ملفاته (' + (info.family || []).length + ').' + (f.notify ? ' وتصل العميل الرسالة الظاهرة في المعاينة.' : ' بلا رسالة واتساب.'))) return;
+            const undo = qaPatchLocal(c.refId, info.phone, { banned: true });
+            qaCloseModal();
+            qaRun('حظر الحساب ' + info.phone, payload, undo, 90000);
         }
 
         function qaSubmitUnban() {
