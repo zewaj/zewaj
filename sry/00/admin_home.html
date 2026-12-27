@@ -128,7 +128,7 @@
   </div>
   <div class="grid grid-cols-2 gap-2.5 mt-2.5">
     <a href="admin_search.html?open=pkgreq" class="wide bg-white border border-slate-200 !p-3">
-      <i class="fas fa-gem text-amber-500"></i><span class="text-xs font-bold text-slate-600">طلبات الباقات</span>
+      <i class="fas fa-gem text-amber-500"></i><span class="text-xs font-bold text-slate-600">الباقات وإعادة التفعيل</span>
       <span class="num !text-xl text-slate-800" data-k="packages">0</span>
     </a>
     <a href="admin.html?filter=acquaintance" class="wide bg-white border border-slate-200 !p-3">
@@ -248,7 +248,7 @@ async function legacySummary() {
   return { success: true, legacy: true, builtAt: Date.now(),
     messages: dash && dash.success ? countMessages(dash.requests) : null,
     profiles: pend && pend.success ? splitPending(pend.results || []) : null,
-    packages: pkg && pkg.success ? (pkg.pending || []).length : null, bans: null };
+    packages: pkg && pkg.success ? (pkg.pending || []).length + (pkg.reactivations || []).length : null, bans: null };
 }
 
 function setNum(k, v, flash) {

@@ -90,7 +90,7 @@
                         <i class="fas fa-home text-indigo-600 w-5 text-center"></i><span class="flex-1 text-right">الرئيسية</span>
                     </a>
                     <button role="menuitem" onclick="closeAdminMenu(); openPackageRequests()" id="pkgreq-btn" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-amber-50 text-slate-700 text-sm font-bold">
-                        <i class="fas fa-gem text-amber-500 w-5 text-center"></i><span class="flex-1 text-right">طلبات الباقات</span>
+                        <i class="fas fa-gem text-amber-500 w-5 text-center"></i><span class="flex-1 text-right">الباقات وإعادة التفعيل</span>
                         <span id="pkgreq-badge" class="hidden bg-rose-500 text-white text-[10px] font-black min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center">0</span>
                     </button>
                     <a role="menuitem" href="admin_batch_register.html" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-emerald-50 text-slate-700 text-sm font-bold">
@@ -728,7 +728,7 @@
                                 ${statusBadge}
                                 ${marriageTypeBadge}
                                 ${walletBadge}
-                                ${banBadge}${referredBadge}
+                                ${banBadge}${referredBadge}${p.pastMarried ? `<span class="bg-purple-50 text-purple-700 border border-purple-200 px-2 py-0.5 rounded-md text-[10px] font-black shadow-sm shrink-0">💍 سبق ${isMale ? 'زواجه' : 'زواجها'}${p.pastMarried === 2 ? ' عن طريقنا' : ''}</span>` : ''}
                             </div>
                         </div>
 
@@ -1458,16 +1458,17 @@
         window.refreshPackageRequestsBadge = async function() {
             try {
                 const res = await apiCall({ action: 'adminGetPackageRequests', adminToken: state.adminToken });
-                setPkgBadge((res.pending || []).length);
+                setPkgBadge((res.pending || []).length + (res.reactivations || []).length);
             } catch (e) { /* الشارة اختيارية: نتجاهل الفشل */ }
         };
 
         window.openPackageRequests = async function() {
-            openModal('طلبات الباقات', '<div class="py-10 flex justify-center"><div class="loader border-indigo-600 border-t-transparent w-8 h-8 border-4"></div></div>', '', 'p-4 w-full');
+            openModal('طلبات الباقات وإعادة التفعيل', '<div class="py-10 flex justify-center"><div class="loader border-indigo-600 border-t-transparent w-8 h-8 border-4"></div></div>', '', 'p-4 w-full');
             try {
                 const res = await apiCall({ action: 'adminGetPackageRequests', adminToken: state.adminToken });
                 const pending = res.pending || []; const recent = res.recent || [];
-                setPkgBadge(pending.length);
+                const react = res.reactivations || []; window.reactItems = react;
+                setPkgBadge(pending.length + react.length);
                 const isRewardReq = r => String(r.packageName || '').indexOf('🎁') === 0; // مكافأة إحالة (باقة مجانية) لا تنتظر سداداً
                 const card = r => `
                     <div class="bg-white border ${isRewardReq(r) ? 'border-emerald-300' : 'border-slate-200'} rounded-2xl p-3 shadow-sm">
@@ -1482,10 +1483,71 @@
                         </div>
                     </div>`;
                 const recentHtml = recent.length ? `<p class="text-[10px] font-black text-slate-400 mt-4 mb-1 text-center">آخر ما عولج</p>` + recent.map(r => `<div class="text-[10px] text-slate-500 font-bold flex justify-between bg-white/60 border border-slate-100 rounded-lg px-2 py-1.5 mb-1"><span>${escPkg(r.packageName)} · #${escPkg(r.refId)}</span><span>${escPkg(r.status)}</span></div>`).join('') : '';
-                document.getElementById('modal-body').innerHTML = `<div class="flex flex-col gap-2">${pending.length ? pending.map(card).join('') : '<p class="text-center text-sm text-slate-400 font-bold py-8">لا توجد طلبات بانتظار السداد.</p>'}</div>${recentHtml}`;
+                document.getElementById('modal-body').innerHTML = reactSectionHtml(react) + `<div class="flex flex-col gap-2">${pending.length ? pending.map(card).join('') : '<p class="text-center text-sm text-slate-400 font-bold py-8">لا توجد طلبات بانتظار السداد.</p>'}</div>${recentHtml}`;
             } catch (e) {
                 document.getElementById('modal-body').innerHTML = `<p class="text-center text-sm text-rose-600 font-bold py-8">تعذر التحميل: ${escPkg(e.message)}</p>`;
             }
+        };
+
+        // 💍 [2026-12-27] العودة بعد الزواج (القسم 44 في الخادم): استعادة ملف «تم الزواج»، أو ملف جديد على جوال عليه ملف متزوج. لا يُفعَّل شيء بلا قرار.
+        function reactSectionHtml(list) {
+            const card = (r, i) => {
+                const isNew = r.type === 'ملف جديد', pay = r.status === 'بانتظار السداد';
+                return `<div class="bg-white border border-purple-300 rounded-2xl p-3 shadow-sm">
+                    <div class="flex items-center justify-between gap-2 mb-1"><b class="text-sm text-slate-800">${isNew ? '💍 سجّل ملفاً جديداً بعد الزواج' : '💍 طلب إعادة فتح الحساب'}</b><span class="text-[10px] font-black ${pay ? 'text-amber-700' : 'text-purple-700'}">${pay ? 'ينتظر سداد ' + escPkg(r.amount) + ' ريال (' + escPkg(r.cond) + ')' : 'ينتظر قرارك'}</span></div>
+                    <p class="text-[11px] text-slate-600 font-bold leading-snug">${escPkg(r.unified || ('ملف #' + r.refId))}</p>
+                    ${isNew ? `<p class="text-[11px] text-slate-600 mt-1 leading-snug">الملف المتزوج على نفس الجوال: <b>${escPkg(r.oldUnified || ('#' + r.oldRef))}</b>. قد يكون الجديد فرداً آخر من الأسرة.</p>` : ''}
+                    ${r.note ? `<p class="text-[11px] text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 mt-1">${escPkg(r.note)}</p>` : ''}
+                    ${r.due > 0 ? `<p class="text-[11px] font-black text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1 mt-1">رسوم التوفيق من الزواج السابق لم تُسدَّد: ${escPkg(r.due)} ريال</p>` : ''}
+                    ${r.banned ? '<p class="text-[11px] font-black text-rose-700 mt-1">🚫 الحساب محظور: ارفع الحظر قبل التفعيل</p>' : ''}
+                    <p class="text-[10px] text-slate-400 font-bold mt-0.5">#${escPkg(r.refId)} · ${escPkg(r.date)}</p>
+                    <div class="grid grid-cols-2 gap-2 mt-2">
+                        ${pay ? `<button type="button" onclick="resolveReactivation(${i}, 'paid', this)" class="col-span-2 py-2 rounded-xl bg-emerald-600 text-white text-[11px] font-black">✅ تم السداد ← فتح الحساب</button>` : ''}
+                        <button type="button" onclick="resolveReactivation(${i}, 'free', this)" class="col-span-2 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-black">فتح عادي (بلا مقابل)</button>
+                        <button type="button" onclick="reactChoosePackage(${i}, this)" class="col-span-2 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-black">فتح باشتراك باقة</button>
+                        <div id="reactPkgs${i}" class="hidden col-span-2 flex flex-col gap-1.5"></div>
+                        <button type="button" ${r.due > 0 ? '' : 'disabled'} onclick="resolveReactivation(${i}, 'dues', this)" class="col-span-2 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-black disabled:opacity-50">${r.due > 0 ? 'فتح بسداد الرسوم السابقة (' + escPkg(r.due) + ' ريال)' : 'لا رسوم سابقة متبقية'}</button>
+                        <a href="${pkgWaLink(r.phone)}" target="_blank" rel="noopener" class="py-2 rounded-xl bg-white text-emerald-700 border border-slate-200 text-[11px] font-black text-center"><i class="fab fa-whatsapp"></i> واتساب</a>
+                        <button type="button" onclick="resolveReactivation(${i}, 'reject', this)" class="py-2 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 text-[11px] font-black">اعتذار</button>
+                    </div></div>`;
+            };
+            return `<div class="flex flex-col gap-2 mb-3">${list.map(card).join('')}
+                <button type="button" onclick="openMarriedReturned()" class="py-2 rounded-xl bg-white border border-slate-200 text-slate-600 text-[11px] font-black">💍 كشف من عادوا بملف جديد بعد «تم الزواج»</button></div>`;
+        }
+        window.reactChoosePackage = async function(i, btn) {
+            const r = (window.reactItems || [])[i], box = document.getElementById('reactPkgs' + i); if (!r || !box) return;
+            if (!box.classList.contains('hidden')) { box.classList.add('hidden'); return; }
+            box.classList.remove('hidden'); box.innerHTML = '<p class="text-[11px] text-slate-500 font-bold text-center py-2">جاري تحميل الباقات…</p>';
+            try {
+                r.packages = (await apiCall({ action: 'adminGetPackages', refId: r.refId, adminToken: state.adminToken }, 1, 60000)).packages || [];
+                box.innerHTML = r.packages.map((p, k) => `<button type="button" onclick="resolveReactivation(${i}, 'package', this, ${k})" class="py-2 px-3 rounded-xl bg-white border border-indigo-200 text-slate-700 text-[11px] font-bold flex justify-between"><span>${escPkg(p.name)} · ${escPkg(p.points)} نقطة</span><b>${escPkg(p.price)} ريال</b></button>`).join('') || '<p class="text-[11px] text-slate-500 text-center">لا توجد باقات مناسبة.</p>';
+            } catch (e) { box.innerHTML = `<p class="text-[11px] text-rose-600 font-bold text-center">${escPkg(e.message)}</p>`; }
+        };
+        window.resolveReactivation = async function(i, decision, btn, k) {
+            const r = (window.reactItems || [])[i]; if (!r) return;
+            const pkg = decision === 'package' ? (r.packages || [])[k] : null; if (decision === 'package' && !pkg) return;
+            const ask = { free: 'فتح الملف #' + r.refId + ' بلا مقابل؟ سيظهر للمشتركين ويصل العميل واتساب.', paid: 'تأكيد استلام ' + r.amount + ' ريال وفتح الملف #' + r.refId + '؟',
+                package: pkg ? 'إرسال طلب سداد باقة «' + pkg.name + '» (' + pkg.price + ' ريال) للعميل عبر الواتساب؟' : '', dues: 'إرسال طلب سداد الرسوم السابقة (' + r.due + ' ريال) للعميل عبر الواتساب؟',
+                reject: 'الاعتذار عن فتح الملف #' + r.refId + '؟ تصل العميل رسالة اعتذار.' }[decision];
+            if (!confirm(ask)) return;
+            btn.closest('.grid').querySelectorAll('button').forEach(b => { b.disabled = true; }); btn.innerText = 'جاري التنفيذ…';
+            try {
+                const opId = 'ra_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
+                const res = await apiCall({ action: 'adminResolveReactivation', reqId: r.reqId, decision, packageId: pkg ? pkg.id : '', opId, adminToken: state.adminToken }, 3, 60000);
+                showToast(res.message);
+            } catch (e) { showToast(e.message, 'error'); }
+            window.openPackageRequests();
+        };
+        window.openMarriedReturned = async function() {
+            openModal('عادوا بعد «تم الزواج»', '<div class="py-10 flex justify-center"><div class="loader border-indigo-600 border-t-transparent w-8 h-8 border-4"></div></div>', '', 'p-4 w-full');
+            try {
+                const list = (await apiCall({ action: 'adminMarriedReturned', adminToken: state.adminToken }, 1, 60000)).results || [];
+                document.getElementById('modal-body').innerHTML = list.length ? `<p class="text-[11px] text-slate-500 font-bold mb-2">ملف أحدث من نفس الجنس على جوال عليه ملف متزوج. اختلاف الاسم يعني غالباً فرداً آخر من الأسرة.</p><div class="flex flex-col gap-2">` + list.map(r => `
+                    <a href="admin_search.html?refs=${escPkg(r.marriedRef)},${escPkg(r.refId)}" class="block bg-white border ${r.sameName ? 'border-rose-300' : 'border-slate-200'} rounded-2xl p-3">
+                        <b class="text-xs text-slate-800">#${escPkg(r.marriedRef)} ${escPkg(r.marriedName)} (تم الزواج) ← #${escPkg(r.refId)} ${escPkg(r.name)}</b>
+                        <p class="text-[11px] text-slate-600 mt-1">${escPkg(r.unified)}</p>
+                        <p class="text-[11px] font-black mt-1 ${r.sameName ? 'text-rose-700' : 'text-slate-500'}">${r.sameName ? 'نفس الاسم' : 'اسم مختلف'} · حالته: ${escPkg(r.status)}</p></a>`).join('') + '</div>' : '<p class="text-center text-sm text-slate-400 font-bold py-8">لا يوجد أحد.</p>';
+            } catch (e) { document.getElementById('modal-body').innerHTML = `<p class="text-center text-sm text-rose-600 font-bold py-8">تعذر التحميل: ${escPkg(e.message)}</p>`; }
         };
 
         window.activatePackageRequest = async function(reqId, btn) {

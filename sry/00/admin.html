@@ -126,7 +126,7 @@
                             <span class="w-5 text-center">🏠</span><span class="flex-1 text-right">الرئيسية</span>
                         </a>
                         <a role="menuitem" href="admin_search.html?open=pkgreq" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-amber-50 text-slate-700 text-sm font-bold">
-                            <span class="w-5 text-center">💎</span><span class="flex-1 text-right">طلبات الباقات</span>
+                            <span class="w-5 text-center">💎</span><span class="flex-1 text-right">الباقات وإعادة التفعيل</span>
                             <span id="pkgreq-badge" class="hidden bg-rose-500 text-white text-[10px] font-bold min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center">0</span>
                         </a>
                         <a role="menuitem" href="admin_batch_register.html" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-emerald-50 text-slate-700 text-sm font-bold">
@@ -561,7 +561,7 @@
             if (!state.adminToken) return;
             try {
                 const res = await fetch(SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'adminGetPackageRequests', adminToken: state.adminToken }) });
-                const n = ((JSON.parse(await res.text()) || {}).pending || []).length;
+                const j = JSON.parse(await res.text()) || {}, n = (j.pending || []).length + (j.reactivations || []).length;
                 ['pkgreq-badge', 'pkgreq-dot'].forEach(id => { const b = document.getElementById(id); if (b) { b.innerText = n; b.classList.toggle('hidden', n === 0); } });
             } catch (e) {}
         }
