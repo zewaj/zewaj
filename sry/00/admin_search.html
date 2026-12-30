@@ -170,6 +170,8 @@
 <!-- 🟥🟥🟥 القسم 6: HTML - حاوية النتائج 🟥🟥🟥 -->
 <!-- 🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥 -->
 <!-- -->
+                    <!-- 📤 [2026-12-29] إرسال دفعة النشر إلى واتساب الأدمن (يُرسم من renderPublishBar في القسم 18) -->
+                    <div id="publish-bar" class="hidden mb-4"></div>
                     <div id="results-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
                 </div>
             </div>
@@ -509,7 +511,7 @@
 // 🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥
 //
         window.fetchByStatus = async function(status) {
-            state.onPendingList = false;
+            state.onPendingList = false; state.listReady = false;
             clearSelection(); 
             state.viewingSpecialStatus = true; 
             state.activeFilters = new Set([status]); 
@@ -526,6 +528,7 @@
         };
 
         async function performQuickSearch() {
+            state.listReady = false;
             clearSelection(); els.filtersContainer.classList.add('hidden');
             const val = els.searchInput.value.trim(); if (!val) return loadPendingProfiles();
             state.onPendingList = false;
@@ -550,7 +553,7 @@
         let pendingLoadSeq = 0;
         window.loadPendingProfiles = async function(onlyStatus, useCache) {
             const seq = ++pendingLoadSeq;
-            state.onPendingList = true;
+            state.onPendingList = true; state.listReady = false;
             clearSelection(); els.searchInput.value = '';
             const titleHtml = (busy) => `<i class="fas fa-clock text-amber-500"></i> طلبات بانتظار المراجعة <span id="dynamic-count" class="bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full text-[10px] mr-2 shadow-sm font-mono transition-all">0</span>` + (busy ? ` <span id="pending-refreshing" class="text-[10px] font-bold text-slate-400 mr-1"><i class="fas fa-sync-alt fa-spin"></i> نُحدّث القائمة…</span>` : '');
             els.resultsTitle.innerHTML = titleHtml(false);
@@ -564,7 +567,7 @@
                 try {
                     const c = JSON.parse(sessionStorage.getItem(PENDING_PREFETCH_KEY) || 'null');
                     if (c && Array.isArray(c.results) && Date.now() - c.at < PENDING_PREFETCH_MAX_AGE) {
-                        state.searchResults = c.results; fromCache = true;
+                        state.searchResults = c.results; fromCache = true; state.listReady = true;
                         els.resultsTitle.innerHTML = titleHtml(true);
                         renderFiltersUI(); renderResults();
                     }
@@ -579,7 +582,7 @@
                 try { sessionStorage.setItem(PENDING_PREFETCH_KEY, JSON.stringify({ at: Date.now(), results: res.results || [] })); } catch (e) {}
                 if (!stillHere()) return;
                 if (fromCache) { const r = document.getElementById('pending-refreshing'); if (r) r.remove(); }
-                state.searchResults = res.results || [];
+                state.searchResults = res.results || []; state.listReady = true;
                 renderFiltersUI();
                 renderResults();
             } catch (error) {
@@ -639,6 +642,7 @@
             const btnAll = document.getElementById('btn-select-all');
             const filteredCount = state.searchResults.filter(p => state.activeFilters.has(getStatusConfig(p.profileStatus).label)).length;
             if(count > 0 && count >= filteredCount) btnAll.innerText = "إلغاء التحديد"; else btnAll.innerText = "تحديد الكل";
+            renderPublishBar();
             if(count > 0) els.bulkBar.classList.remove('translate-y-32', 'opacity-0'); else els.bulkBar.classList.add('translate-y-32', 'opacity-0');
         };
 
@@ -658,6 +662,7 @@
                 });
 
             updateDynamicCounter();
+            renderPublishBar();
 
             if (filteredResults.length === 0) { 
                 els.resultsContainer.innerHTML = `<div class="col-span-full py-16 flex flex-col items-center text-slate-400 bg-white rounded-3xl border border-slate-100"><i class="fas fa-folder-open text-4xl mb-3 text-slate-300"></i><h3 class="font-black text-slate-600 mb-1">لا توجد نتائج هنا</h3><p class="text-xs">حاول تغيير إعدادات الفلاتر.</p></div>`; 
@@ -851,6 +856,95 @@
                 throw e;
             }
         }
+
+        // 📤 [2026-12-29] إرسال دفعة النشر: ضغطة واحدة تحدد أقدم N ملفاً حالتها «نشر» (بترتيب ظهورها)، وتصل نبذها واتساب الأدمن،
+        // وما أُرسل فعلاً يتحول إلى «نشط» في الخادم (adminSendPublishBatch). «تراجع» يعيدها إلى «نشر» (لا يحذف الرسائل).
+        const PUB_SIZES = [15, 12];
+        const pub = { busy: false, count: 0, result: null };
+        const pubN = n => n === 1 ? 'ملف واحد' : (n === 2 ? 'ملفان' : (n <= 10 ? n + ' ملفات' : n + ' ملفاً'));
+        const pubMode = () => localStorage.getItem('admin_publish_mode') === 'one' ? 'one' : 'each';
+        window.setPubMode = function(m) { localStorage.setItem('admin_publish_mode', m); renderPublishBar(); };
+        function pubReady() {
+            const num = p => parseInt(String(p.refId).replace(/\D/g, '')) || 0;
+            return state.searchResults.filter(p => getStatusConfig(p.profileStatus).label === 'نشر' && !p.banned).sort((a, b) => num(a) - num(b));
+        }
+        function renderPublishBar() {
+            const bar = document.getElementById('publish-bar'); if (!bar) return;
+            const ready = state.onPendingList && state.listReady && state.activeFilters.has('نشر') ? pubReady() : [];
+            if (!state.onPendingList || (!ready.length && !pub.busy && !pub.result)) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+            bar.classList.remove('hidden');
+            let inner = '';
+            if (pub.busy) {
+                inner = `<div class="flex items-center gap-3 py-2"><span class="loader border-cyan-600 shrink-0"></span><div class="text-xs font-bold text-slate-700 leading-relaxed">جاري إرسال ${pubN(pub.count)} إلى واتسابك، ثم التحويل إلى نشط…<br><span class="text-slate-500">قد يستغرق حتى دقيقة. لا تُعِد الضغط.</span></div></div>`;
+            } else {
+                if (pub.result) {
+                    const r = pub.result;
+                    inner += `<div class="rounded-xl px-3 py-2.5 mb-3 text-xs font-bold leading-relaxed border ${r.warn ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-emerald-50 border-emerald-300 text-emerald-900'} flex items-start gap-2"><div class="flex-1">${escH(r.text)}</div>${r.sent.length ? `<button onclick="undoPublishBatch(this)" class="shrink-0 bg-white border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg">تراجع</button>` : ''}<button onclick="closePubResult()" aria-label="إغلاق" class="shrink-0 text-slate-500 px-1.5 py-1.5"><i class="fas fa-times"></i></button></div>`;
+                }
+                if (ready.length) {
+                    const btn = 'px-4 py-3 rounded-xl text-sm font-black transition-colors flex-1 min-w-[110px]';
+                    const picked = ready.filter(p => state.selectedIds.has(p.refId)).length;
+                    const mode = pubMode();
+                    const tab = (m, label) => `<button onclick="setPubMode('${m}')" class="px-3 py-1.5 rounded-lg text-[11px] font-bold ${mode === m ? 'bg-white text-cyan-700 shadow-sm' : 'text-slate-500'}">${label}</button>`;
+                    let btns = PUB_SIZES.filter(n => ready.length >= n).map(n => `<button onclick="sendPublishBatch(${n})" class="${btn} bg-cyan-600 hover:bg-cyan-700 text-white">إرسال ${n}</button>`).join('');
+                    if (ready.length < Math.min(...PUB_SIZES)) btns = `<button onclick="sendPublishBatch(${ready.length})" class="${btn} bg-cyan-600 hover:bg-cyan-700 text-white">إرسال الكل (${ready.length})</button>`;
+                    if (picked) btns += `<button onclick="sendPublishBatch('sel')" class="${btn} bg-white hover:bg-cyan-50 text-cyan-700 border border-cyan-300">إرسال المحدد (${picked})</button>`;
+                    inner += `<div class="flex flex-wrap items-center justify-between gap-2 mb-3"><h3 class="text-sm font-black text-slate-800"><i class="fab fa-whatsapp text-cyan-600"></i> إرسال للنشر <span class="text-slate-500 font-bold text-xs">(الجاهز: ${pubN(ready.length)})</span></h3><div class="flex bg-slate-100 rounded-xl p-1">${tab('each', 'كل ملف برسالة')}${tab('one', 'رسالة مجمّعة')}</div></div><div class="flex flex-wrap gap-2">${btns}</div><p class="text-[11px] text-slate-500 font-bold mt-2 leading-relaxed">تصل واتسابك أنت، ثم تتحول الملفات إلى «نشط» تلقائياً. تبدأ بالأقدم.</p>`;
+                }
+            }
+            bar.innerHTML = `<div class="bg-white border border-cyan-200 rounded-2xl p-4 shadow-sm">${inner}</div>`;
+        }
+        window.closePubResult = function() { pub.result = null; renderPublishBar(); };
+        function pubSetStatus(refs, status) { // المعروض + القائمة المحفوظة في التبويب (وإلا ظهرت الدفعة نفسها عند العودة للصفحة)
+            const set = new Set(refs.map(String));
+            state.searchResults.forEach(p => { if (set.has(String(p.refId))) p.profileStatus = status; });
+            try {
+                const c = JSON.parse(sessionStorage.getItem(PENDING_PREFETCH_KEY) || 'null');
+                if (c && Array.isArray(c.results)) { c.results.forEach(p => { if (set.has(String(p.refId))) p.profileStatus = status; }); sessionStorage.setItem(PENDING_PREFETCH_KEY, JSON.stringify(c)); }
+            } catch (e) {}
+        }
+        window.sendPublishBatch = async function(n) {
+            if (pub.busy) return;
+            const ready = pubReady();
+            const refs = (n === 'sel' ? ready.filter(p => state.selectedIds.has(p.refId)) : ready.slice(0, n)).map(p => p.refId);
+            if (!refs.length) return;
+            if (refs.length > 30) return showToast('الحد الأقصى 30 ملفاً في الدفعة', 'warning');
+            pub.busy = true; pub.count = refs.length; pub.result = null;
+            state.selectedIds = new Set(refs); syncCheckboxesUI(); updateBulkBar();
+            const opId = 'pub' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+            try {
+                // إعادة المحاولة بنفس opId: الخادم يُرجع نتيجة الأولى ولا يرسل مرتين
+                const res = await apiCall({ action: 'adminSendPublishBatch', refIds: refs, mode: pubMode(), opId: opId, adminToken: state.adminToken }, 2, 150000);
+                if (!Array.isArray(res.sent)) throw new Error('رد غير مكتمل');
+                const sent = res.sent, failed = res.failed || [], skipped = res.skipped || [];
+                let statusOk = res.statusOk !== false;
+                if (sent.length && !statusOk) { try { await applyStatusChange(sent, 'نشط', null, false); statusOk = true; } catch (e) {} }
+                if (statusOk) pubSetStatus(sent, 'نشط');
+                const parts = [];
+                if (sent.length) parts.push(statusOk ? `✅ أُرسل إلى واتسابك ${pubN(sent.length)}، مع التحويل إلى نشط.` : `أُرسل ${pubN(sent.length)} لكن تعذر التحويل إلى نشط. حوّلها من «إجراء جماعي» ولا تُعِد إرسالها.`);
+                if (failed.length) parts.push(`لم يُرسل ${pubN(failed.length)} (الحالة بقيت «نشر»): ${failed.map(r => '#' + r).join('، ')}.`);
+                if (skipped.length && !res.note) parts.push(`جرى تخطي ${pubN(skipped.length)} (الحالة لم تعد «نشر»، أو الحساب محظور، أو بلا نبذة): ${skipped.map(r => '#' + r).join('، ')}.`);
+                if (res.note) parts.push(res.note);
+                pub.result = { text: parts.join(' ') || 'لم يُرسل شيء.', warn: !statusOk || !sent.length || failed.length > 0, sent: statusOk ? sent : [] };
+                state.selectedIds = new Set(statusOk ? failed : sent);
+            } catch (e) {
+                pub.result = { text: 'لم يصلنا تأكيد من الخادم (' + e.message + '). راجع واتسابك وحدّث القائمة قبل إعادة الإرسال.', warn: true, sent: [] };
+            } finally {
+                pub.busy = false;
+                if (state.onPendingList && state.listReady) renderResults();
+                updateBulkBar();
+            }
+        };
+        window.undoPublishBatch = async function(btn) {
+            const refs = pub.result ? pub.result.sent : []; if (!refs.length) return;
+            setBtnLoading(btn, true, '');
+            try {
+                await applyStatusChange(refs, 'نشر', null, false);
+                pubSetStatus(refs, 'نشر');
+                pub.result = { text: `عادت الحالة إلى «نشر»: ${pubN(refs.length)}. الرسائل في واتسابك تبقى.`, warn: false, sent: [] };
+                if (state.onPendingList && state.listReady) renderResults(); else renderPublishBar();
+            } catch (e) { showToast(e.message, 'error'); setBtnLoading(btn, false); }
+        };
 
         async function submitBulkChangeStatus(newStatus, btnElement) {
             setBtnLoading(btnElement, true, ''); const refIdsArray = Array.from(state.selectedIds);
