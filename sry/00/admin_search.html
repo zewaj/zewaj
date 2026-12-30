@@ -183,11 +183,13 @@
 <!-- 🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥 -->
 <!-- -->
         <div id="bulk-action-bar" class="absolute bottom-6 left-1/2 -translate-x-1/2 bg-slate-900/95 backdrop-blur-md text-white px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-4 z-40 transition-all duration-300 transform translate-y-32 opacity-0 border border-slate-700 w-max max-w-[90vw]">
-            <div class="flex items-center gap-2 px-2 border-l border-slate-700">
+            <!-- 📤 [2026-12-30] أثناء إرسال دفعة النشر تختفي الأزرار وتظهر هذه العبارة بدلها -->
+            <div id="bulk-sending" class="hidden items-center gap-3 px-2"><span class="loader border-cyan-400 shrink-0"></span><span id="bulk-sending-text" class="text-sm font-bold"></span></div>
+            <div data-bulk-normal class="flex items-center gap-2 px-2 border-l border-slate-700">
                 <span id="bulk-count" class="font-black text-lg text-indigo-400">0</span>
                 <span class="text-xs font-bold text-slate-300">محدد</span>
             </div>
-            <div class="flex items-center gap-2">
+            <div data-bulk-normal class="flex items-center gap-2">
                 <button onclick="actionBulkChangeStatus()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-2 shadow-lg shadow-indigo-900/50"><i class="fas fa-layer-group"></i> إجراء جماعي</button>
                 <button onclick="toggleSelectAll()" id="btn-select-all" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-2 rounded-xl text-xs font-bold transition-colors">تحديد الكل</button>
                 <button onclick="clearSelection()" class="bg-red-500/10 hover:bg-red-500/20 text-red-400 px-3 py-2 rounded-xl text-xs font-bold transition-colors"><i class="fas fa-times"></i></button>
@@ -615,6 +617,7 @@
         }
 
         window.toggleSelection = function(refId) {
+            if (pub.busy) return; // دفعة نشر تُرسل الآن: لا يتغيّر التحديد
             if(state.selectedIds.has(refId)) state.selectedIds.delete(refId); 
             else state.selectedIds.add(refId);
             syncCheckboxesUI();
@@ -622,6 +625,7 @@
         };
 
         window.toggleSelectAll = function() {
+            if (pub.busy) return;
             const filteredResults = state.searchResults.filter(p => state.activeFilters.has(getStatusConfig(p.profileStatus).label));
             let allSelected = true;
             filteredResults.forEach(p => { if(!state.selectedIds.has(p.refId)) allSelected = false; });
@@ -643,7 +647,11 @@
             const filteredCount = state.searchResults.filter(p => state.activeFilters.has(getStatusConfig(p.profileStatus).label)).length;
             if(count > 0 && count >= filteredCount) btnAll.innerText = "إلغاء التحديد"; else btnAll.innerText = "تحديد الكل";
             renderPublishBar();
-            if(count > 0) els.bulkBar.classList.remove('translate-y-32', 'opacity-0'); else els.bulkBar.classList.add('translate-y-32', 'opacity-0');
+            const sending = document.getElementById('bulk-sending');
+            sending.classList.toggle('hidden', !pub.busy); sending.classList.toggle('flex', pub.busy);
+            els.bulkBar.querySelectorAll('[data-bulk-normal]').forEach(d => { d.classList.toggle('hidden', pub.busy); d.classList.toggle('flex', !pub.busy); });
+            if (pub.busy) document.getElementById('bulk-sending-text').innerText = `جاري إرسال ${pubN(pub.count)}…`;
+            if(count > 0 || pub.busy) els.bulkBar.classList.remove('translate-y-32', 'opacity-0'); else els.bulkBar.classList.add('translate-y-32', 'opacity-0');
         };
 
 // 🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥
@@ -857,10 +865,10 @@
             }
         }
 
-        // 📤 [2026-12-29] إرسال دفعة النشر: ضغطة واحدة تحدد أقدم N ملفاً حالتها «نشر» (بترتيب ظهورها)، وتصل نبذها واتساب الأدمن،
+        // 📤 [2026-12-29] إرسال دفعة النشر: الزر ثم نافذة تأكيد [2026-12-30]، يأخذ أقدم N ملفاً حالتها «نشر» (بترتيب ظهورها)، وتصل نبذها واتساب الأدمن،
         // وما أُرسل فعلاً يتحول إلى «نشط» في الخادم (adminSendPublishBatch). «تراجع» يعيدها إلى «نشر» (لا يحذف الرسائل).
         const PUB_SIZES = [15, 12];
-        const pub = { busy: false, count: 0, result: null };
+        const pub = { busy: false, count: 0, result: null, pending: null };
         const pubN = n => n === 1 ? 'ملف واحد' : (n === 2 ? 'ملفان' : (n <= 10 ? n + ' ملفات' : n + ' ملفاً'));
         const pubMode = () => localStorage.getItem('admin_publish_mode') === 'one' ? 'one' : 'each';
         window.setPubMode = function(m) { localStorage.setItem('admin_publish_mode', m); renderPublishBar(); };
@@ -903,12 +911,21 @@
                 if (c && Array.isArray(c.results)) { c.results.forEach(p => { if (set.has(String(p.refId))) p.profileStatus = status; }); sessionStorage.setItem(PENDING_PREFETCH_KEY, JSON.stringify(c)); }
             } catch (e) {}
         }
-        window.sendPublishBatch = async function(n) {
+        window.sendPublishBatch = function(n) { // يفتح نافذة التأكيد فقط؛ الإرسال في confirmPublishBatch
             if (pub.busy) return;
             const ready = pubReady();
             const refs = (n === 'sel' ? ready.filter(p => state.selectedIds.has(p.refId)) : ready.slice(0, n)).map(p => p.refId);
             if (!refs.length) return;
             if (refs.length > 30) return showToast('الحد الأقصى 30 ملفاً في الدفعة', 'warning');
+            pub.pending = refs;
+            openModal('تأكيد الإرسال', `<p class="text-base font-black text-slate-800 mb-2">إرسال ${pubN(refs.length)} إلى واتسابك؟</p>
+                <p class="text-sm text-slate-600 font-bold leading-relaxed mb-3">${refs.length === 1 ? 'ثم يتحول الملف' : 'ثم تتحول الملفات'} من «نشر» إلى «نشط». ${refs.length === 1 ? '' : (pubMode() === 'one' ? 'النبذ مجمّعة في رسالة.' : 'كل ملف في رسالة.')}</p>
+                <div class="bg-white border border-slate-200 rounded-xl p-3 text-xs font-bold text-slate-600 leading-loose">${refs.map(r => `<span class="inline-block" dir="ltr">#${escH(r)}</span>`).join('، ')}</div>`,
+                `<button onclick="confirmPublishBatch()" class="flex-1 bg-cyan-600 hover:bg-cyan-700 text-white py-3 rounded-xl font-black text-sm">نعم، أرسل</button><button onclick="closeModal()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-600 py-3 rounded-xl font-bold text-sm">إلغاء</button>`);
+        };
+        window.confirmPublishBatch = async function() {
+            const refs = pub.pending; if (pub.busy || !refs) return;
+            pub.pending = null; closeModal();
             pub.busy = true; pub.count = refs.length; pub.result = null;
             state.selectedIds = new Set(refs); syncCheckboxesUI(); updateBulkBar();
             const opId = 'pub' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
