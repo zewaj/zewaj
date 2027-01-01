@@ -898,11 +898,54 @@
                     if (ready.length < Math.min(...PUB_SIZES)) btns = `<button onclick="sendPublishBatch(${ready.length})" class="${btn} bg-cyan-600 hover:bg-cyan-700 text-white">إرسال الكل (${ready.length})</button>`;
                     if (picked) btns += `<button onclick="sendPublishBatch('sel')" class="${btn} bg-white hover:bg-cyan-50 text-cyan-700 border border-cyan-300">إرسال المحدد (${picked})</button>`;
                     inner += `<div class="flex flex-wrap items-center justify-between gap-2 mb-3"><h3 class="text-sm font-black text-slate-800"><i class="fab fa-whatsapp text-cyan-600"></i> إرسال للنشر <span class="text-slate-500 font-bold text-xs">(الجاهز: ${pubN(ready.length)})</span></h3><div class="flex bg-slate-100 rounded-xl p-1">${tab('each', 'كل ملف برسالة')}${tab('one', 'رسالة مجمّعة')}</div></div><div class="flex flex-wrap gap-2">${btns}</div><p class="text-[11px] text-slate-500 font-bold mt-2 leading-relaxed">تصل واتسابك أنت، ثم تتحول الملفات إلى «نشط» تلقائياً. تبدأ بالأقدم.</p>`;
+                    // نسخ متتالٍ للحافظة: لا إرسال ولا تغيير حالة
+                    const cbtn = 'px-3 py-2.5 rounded-xl text-xs font-black flex-1 min-w-[100px] bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-300';
+                    let cbtns = PUB_SIZES.filter(n => ready.length >= n).map(n => `<button onclick="copySequence(${n})" class="${cbtn}">نسخ ${n}</button>`).join('');
+                    if (ready.length < Math.min(...PUB_SIZES)) cbtns = `<button onclick="copySequence(${ready.length})" class="${cbtn}">نسخ الكل (${ready.length})</button>`;
+                    if (picked) cbtns += `<button onclick="copySequence('sel')" class="${cbtn}">نسخ المحدد (${picked})</button>`;
+                    inner += `<div class="border-t border-slate-100 mt-3 pt-3"><p class="text-xs font-black text-slate-700 mb-2"><i class="far fa-copy text-slate-500"></i> نسخ متتالٍ إلى الحافظة (كل ملف وحده)</p><div class="flex flex-wrap gap-2">${cbtns}</div><p class="text-[11px] text-slate-500 font-bold mt-2 leading-relaxed">لا يُرسل شيئاً ولا يغيّر الحالة. يحتاج لوحة مفاتيح تحفظ سجل الحافظة.</p></div>`;
                 }
             }
             bar.innerHTML = `<div class="bg-white border border-cyan-200 rounded-2xl p-4 shadow-sm">${inner}</div>`;
         }
         window.closePubResult = function() { pub.result = null; renderPublishBar(); };
+        // الموقع لا يضع عدة عناصر في الحافظة دفعة واحدة، فتُكتب واحداً بعد الآخر بفاصل قصير ليلتقط سجل لوحة المفاتيح كل ملف.
+        // المهلة كلها يجب أن تبقى تحت نحو 5 ثوانٍ من الضغطة وإلا رفض المتصفح الكتابة.
+        const SEQ_COPY_GAP = 250;
+        let seqCopying = false;
+        function seqText(p) { // نفس صيغة رسالة النشر في الخادم
+            const bio = decodeFromHTML(p.shortBio || '').trim();
+            const head = bio.split('\n')[0].replace(/\D/g, '') === String(p.refId).replace(/\D/g, '') ? '' : `ملف #${p.refId}\n`;
+            return head + bio + buildProfileShareLink(p.refId);
+        }
+        async function seqWrite(text) {
+            try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+            const t = document.createElement('textarea'); t.value = text; t.readOnly = true; t.style.position = 'fixed'; t.style.opacity = '0';
+            document.body.appendChild(t); t.select();
+            let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+            t.remove(); return ok;
+        }
+        window.copySequence = async function(n) {
+            if (pub.busy || seqCopying) return;
+            const ready = pubReady();
+            const list = (n === 'sel' ? ready.filter(p => state.selectedIds.has(p.refId)) : ready.slice(0, n)).filter(p => p.shortBio);
+            if (!list.length) return showToast('لا توجد نبذ للنسخ', 'error');
+            if (list.length > 20) return showToast('الحد الأقصى للنسخ المتتالي 20 ملفاً', 'warning');
+            seqCopying = true;
+            showToast(`جاري نسخ ${pubN(list.length)}… لا تغادر الصفحة`);
+            let done = 0;
+            // من الأحدث إلى الأقدم: السجل يعرض آخر منسوخ أولاً، فيظهر الأقدم في الأعلى
+            for (let i = list.length - 1; i >= 0; i--) {
+                if (!(await seqWrite(seqText(list[i])))) break;
+                done++;
+                if (i) await new Promise(r => setTimeout(r, SEQ_COPY_GAP));
+            }
+            seqCopying = false;
+            pub.result = done === list.length
+                ? { text: `نُسخ ${pubN(done)} واحداً بعد الآخر. افتح سجل الحافظة في لوحة المفاتيح وعُدّها.`, warn: false, sent: [] }
+                : { text: `توقف النسخ بعد ${done} من ${list.length}. أعد الضغط، أو حدّد عدداً أقل.`, warn: true, sent: [] };
+            renderPublishBar();
+        };
         function pubSetStatus(refs, status) { // المعروض + القائمة المحفوظة في التبويب (وإلا ظهرت الدفعة نفسها عند العودة للصفحة)
             const set = new Set(refs.map(String));
             state.searchResults.forEach(p => { if (set.has(String(p.refId))) p.profileStatus = status; });
