@@ -1060,7 +1060,9 @@
                         }
                         let extCost = (targetInfo.includes('خاصة') || targetInfo.includes('مطلقة') || targetInfo.includes('أرملة')) ? EXT_COST_SPEC : EXT_COST_REG;
                         if (EXT_COST_MINE !== null) extCost = EXT_COST_MINE;
+                        if (req.stall) extCost = req.stall.cost; // [القسم 45] التكلفة من الخادم
                         let extendBtn = `<button type="button" onclick="event.stopPropagation(); promptExtendChat('${req.reqId}', ${extCost})" class="w-full py-2 px-2 bg-purple-50 text-purple-700 border border-purple-200 rounded-lg text-xs font-bold shadow-sm">🔓 تمديد المحادثة (-${extCost} نقطة لـ ${MAX_EXT} رسائل)</button>`;
+                        if (req.stall) extendBtn = stallNoteHtml('توقفت المحادثة لانتهاء رسائلك فيها. مدّدها لتكمل، أو تُغلق لاحقاً دون أي تحذير.') + extendBtn + stallPackagesBtnHtml();
 
                         actionAreaHtml = `<div class="bg-white p-2.5 border-t border-slate-100 flex flex-col gap-1.5 rounded-b-2xl">
                             ${!isQuotaExhausted ? `<button type="button" data-tour="reply" onclick="event.stopPropagation(); openReplyModal('${req.reqId}', 'رسالة متابعة', false, event)" class="w-full py-2 px-2 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold shadow-sm">💬 إرسال رسالة للطرف الآخر <span class="text-[10px] font-medium opacity-70">(متبقٍ ${quotaLeft})</span></button>` : extendBtn}
@@ -1254,6 +1256,14 @@
                     actionAreaHtml = `<div class="bg-emerald-50 p-3 border-t border-emerald-200 text-center rounded-b-2xl"><p class="text-[11px] text-emerald-700 font-bold">🎉 تمت الموافقة، الطلب الآن في عهدة الإدارة لتسليم الأرقام.</p></div>`;
                 } else if (isAccepted) {
                     actionAreaHtml = `<div class="bg-slate-50 p-2.5 border-t border-slate-100 text-center rounded-b-2xl"><p class="text-[10px] text-slate-500 font-bold">تم إغلاق المحادثة.</p></div>`;
+                } else if (req.stall && !isBannedFromChat) {
+                    // [القسم 45] انتهت رسائل الطرف الآخر: لهذا الطرف أن يفتحها بنقاطه أو يعتذر
+                    actionAreaHtml = `<div class="bg-white p-2.5 border-t border-slate-100 flex flex-col gap-1.5 rounded-b-2xl">
+                        ${stallNoteHtml('توقفت المحادثة لانتهاء رسائل الطرف الآخر. إن رغبت بإكمالها فافتحها ليتمكن من الرد عليك، وإلا تُغلق لاحقاً دون أي تحذير.')}
+                        <button type="button" onclick="event.stopPropagation(); promptExtendChat('${req.reqId}', ${req.stall.cost}, true)" class="w-full py-2 px-2 bg-purple-50 text-purple-700 border border-purple-200 rounded-lg text-xs font-bold shadow-sm">🔓 فتح المحادثة (-${req.stall.cost} نقطة)</button>
+                        ${stallPackagesBtnHtml()}
+                        <button type="button" onclick="event.stopPropagation(); openReplyModal('${req.reqId}', 'اعتذار بلطف', false, event)" class="w-full py-1.5 px-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-[10px] font-bold shadow-sm">❌ إنهاء واعتذار</button>
+                    </div>`;
                 } else if (isPendingAdmin) {
                     if (isRealLastFromMe) {
                         if (isUneditableAutoMsg) {
@@ -1402,12 +1412,21 @@
             return list.map((txt, i) => `<label class="flex items-start gap-2 p-3 border border-slate-200 rounded-lg cursor-pointer hover:bg-rose-50 hover:border-rose-200 transition bg-white shadow-sm"><input type="radio" name="rejectReason" value="أعتذر، ${txt}" class="mt-0.5 w-4 h-4 text-rose-600 focus:ring-rose-500"${i === 0 ? ' checked' : ''}> <span class="text-xs text-slate-700 font-medium leading-snug">${txt}</span></label>`).join('');
         }
 
+        // [القسم 45 في الخادم] المحادثة المتوقفة لانتهاء الرسائل
+        function stallNoteHtml(text) { return `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg p-2 text-center font-bold leading-relaxed">⏸️ ${text}</p>`; }
+        function stallPackagesBtnHtml() { return `<button type="button" onclick="event.stopPropagation(); openPackagesFromStall()" class="w-full py-2 px-2 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold shadow-sm">💎 كسب نقاط أو شراؤها</button>`; }
+        window.openPackagesFromStall = function() {
+            if (window.self !== window.top) window.parent.postMessage({ action: 'openPackages', reason: 'nobalance' }, '*');
+            else location.href = 'index.html?open=packages';
+        };
+
         // 🟢 [2026-10-09] شريط أسفل بطاقة الطلب المغلق يذكر نتيجته، بدل رسالة الموافقة الخضراء القديمة التي كانت تبقى بعد الإغلاق.
         function closedNoteHtml(statusText, extraHtml) {
             const s = statusText || '';
             if (s.includes('تم الزواج')) return `<div class="bg-emerald-50 p-2.5 border-t border-emerald-100 text-center rounded-b-2xl flex flex-col gap-1.5"><p class="text-[11px] text-emerald-700 font-bold">💍 أُغلق الطلب: تم الزواج. بارك الله لكما، وبارك عليكما، وجمع بينكما في خير.</p>${extraHtml || ''}</div>`;
             let note = 'تم إغلاق المحادثة.';
-            if (s.includes('إنهاء التعارف')) note = 'أُغلق الطلب: انتهى التعارف لعدم التوفيق.';
+            if (s.includes('انتهاء الرسائل')) note = 'أُغلقت لتعذّر إكمالها بعد انتهاء الرسائل، دون تحذير على أحد.';
+            else if (s.includes('إنهاء التعارف')) note = 'أُغلق الطلب: انتهى التعارف لعدم التوفيق.';
             else if (s.includes('اعتذار آلي')) note = 'أُغلق الطلب: اعتذرت الإدارة نيابةً عن الطرف الثاني لعدم ردّه (السبب في آخر المحادثة).';
             else if (s.includes('تأخر في الرد')) note = 'أُغلق الطلب لتأخر الرد.';
             else if (s.includes('عدم التوافق')) note = 'أُغلق الطلب لعدم التوافق.';
@@ -1755,13 +1774,14 @@
         };
 
         // 🟢 [2026-10-14] تمديد المحادثة (لمن بدأ الطلب رجلاً أو امرأة، حين ينفد عدّاد رسائله): تأكيد ثم extendChat؛ opId يمنع الخصم المزدوج عند إعادة المحاولة
-        window.promptExtendChat = function(reqId, cost) {
+        window.promptExtendChat = function(reqId, cost, forOther) {
             window.lastInteractedReqId = reqId;
             let n = 4;
             try { const c = JSON.parse(localStorage.getItem('platform_config') || '{}'); if (c.MAX_EXTENDED_MESSAGES !== undefined && c.MAX_EXTENDED_MESSAGES !== null) n = c.MAX_EXTENDED_MESSAGES; } catch (e) {}
             document.getElementById('confirmActionText').innerHTML = `<div class="text-sm font-black text-slate-800 mb-2">تمديد المحادثة</div>انتهت رسائلك في هذه المحادثة.<br>سيُخصم <strong class="text-purple-700">${cost} نقاط</strong> من رصيدك وتُضاف لك <strong class="text-purple-700">${n} رسائل</strong>.<br><span class="text-[10px] text-slate-500">(الخادم هو من يحسب التكلفة الفعلية بحسب نوع الطرف الآخر)</span>`;
+            if (forOther) document.getElementById('confirmActionText').innerHTML = `<div class="text-sm font-black text-slate-800 mb-2">فتح المحادثة</div>انتهت رسائل الطرف الآخر.<br>سيُخصم <strong class="text-purple-700">${cost} نقاط</strong> من رصيدك، فيحصل على <strong class="text-purple-700">${n} رسائل</strong> ليرد عليك.`;
             window.pledgeRequired = false;
-            const yesBtn = document.getElementById('confirmActionYesBtn'); if (yesBtn) yesBtn.innerText = 'نعم، أمدّد';
+            const yesBtn = document.getElementById('confirmActionYesBtn'); if (yesBtn) yesBtn.innerText = forOther ? 'نعم، أفتحها' : 'نعم، أمدّد';
             window.pendingConfirmAction = function() { window.sendExtendChat(reqId); };
             document.getElementById('confirmActionModal').classList.remove('hidden');
         };
