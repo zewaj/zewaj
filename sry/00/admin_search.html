@@ -495,10 +495,14 @@
             updateDynamicCounter();
         }
 
+        // المحظور لا يُنشر: يخرج من «نشر» في قائمة الانتظار (حالته في الشيت لا تتغير). يبقى ظاهراً في البحث.
+        const bannedFromPublish = p => state.onPendingList && p.banned && getStatusConfig(p.profileStatus).label === 'نشر';
+        const isShown = p => state.activeFilters.has(getStatusConfig(p.profileStatus).label) && !bannedFromPublish(p);
+
         function updateDynamicCounter() {
-            const count = state.searchResults.filter(p => state.activeFilters.has(getStatusConfig(p.profileStatus).label)).length;
+            const count = state.searchResults.filter(p => isShown(p)).length;
             // [2026-10-28] شارة «الانتظار» في الرأس = عدد قائمة الانتظار كلها فقط؛ كانت تنسخ عدد أي نتائج معروضة (بحث برقم ← 1)
-            if (state.onPendingList) els.pendingBadge.innerText = state.searchResults.length;
+            if (state.onPendingList) els.pendingBadge.innerText = state.searchResults.filter(p => !bannedFromPublish(p)).length;
             const dynamicCountEl = document.getElementById('dynamic-count');
             if (dynamicCountEl) {
                 dynamicCountEl.innerText = count;
@@ -626,7 +630,7 @@
 
         window.toggleSelectAll = function() {
             if (pub.busy) return;
-            const filteredResults = state.searchResults.filter(p => state.activeFilters.has(getStatusConfig(p.profileStatus).label));
+            const filteredResults = state.searchResults.filter(p => isShown(p));
             let allSelected = true;
             filteredResults.forEach(p => { if(!state.selectedIds.has(p.refId)) allSelected = false; });
             if(allSelected && filteredResults.length > 0) { filteredResults.forEach(p => state.selectedIds.delete(p.refId)); } 
@@ -644,7 +648,7 @@
         window.updateBulkBar = function() {
             const count = state.selectedIds.size; els.bulkCount.innerText = count;
             const btnAll = document.getElementById('btn-select-all');
-            const filteredCount = state.searchResults.filter(p => state.activeFilters.has(getStatusConfig(p.profileStatus).label)).length;
+            const filteredCount = state.searchResults.filter(p => isShown(p)).length;
             if(count > 0 && count >= filteredCount) btnAll.innerText = "إلغاء التحديد"; else btnAll.innerText = "تحديد الكل";
             renderPublishBar();
             const sending = document.getElementById('bulk-sending');
@@ -662,7 +666,7 @@
             els.resultsContainer.innerHTML = '';
             
             const filteredResults = state.searchResults
-                .filter(p => state.activeFilters.has(getStatusConfig(p.profileStatus).label))
+                .filter(p => isShown(p))
                 .sort((a, b) => {
                     const idA = parseInt(String(a.refId).replace(/\D/g, '')) || 0;
                     const idB = parseInt(String(b.refId).replace(/\D/g, '')) || 0;
@@ -683,7 +687,7 @@
                 const genColor = isMale ? 'text-blue-500 bg-blue-50 border-blue-100' : 'text-pink-500 bg-pink-50 border-pink-100';
                 
                 const st = getStatusConfig(p.profileStatus);
-                const statusBadge = `<span class="${st.classes} px-2 py-0.5 rounded-md text-[10px] font-black border flex items-center gap-1 shadow-sm shrink-0"><i class="fas ${st.icon}"></i> ${st.label}</span>`;
+                const statusBadge = p.banned ? '' : `<span class="${st.classes} px-2 py-0.5 rounded-md text-[10px] font-black border flex items-center gap-1 shadow-sm shrink-0"><i class="fas ${st.icon}"></i> ${st.label}</span>`;
                 
                 let extractedMarriageType = p.marriageType;
                 if (!extractedMarriageType && p.shortBio) {
@@ -903,7 +907,7 @@
                     let cbtns = PUB_SIZES.filter(n => ready.length >= n).map(n => `<button onclick="copySequence(${n})" class="${cbtn}">نسخ ${n}</button>`).join('');
                     if (ready.length < Math.min(...PUB_SIZES)) cbtns = `<button onclick="copySequence(${ready.length})" class="${cbtn}">نسخ الكل (${ready.length})</button>`;
                     if (picked) cbtns += `<button onclick="copySequence('sel')" class="${cbtn}">نسخ المحدد (${picked})</button>`;
-                    inner += `<div class="border-t border-slate-100 mt-3 pt-3"><p class="text-xs font-black text-slate-700 mb-2"><i class="far fa-copy text-slate-500"></i> نسخ متتالٍ إلى الحافظة (كل ملف وحده)</p><div class="flex flex-wrap gap-2">${cbtns}</div><p class="text-[11px] text-slate-500 font-bold mt-2 leading-relaxed">لا يُرسل شيئاً ولا يغيّر الحالة. يحتاج لوحة مفاتيح تحفظ سجل الحافظة.</p></div>`;
+                    inner += `<div class="border-t border-slate-100 mt-3 pt-3"><p class="text-xs font-black text-slate-700 mb-2"><i class="far fa-copy text-slate-500"></i> نسخ متتالٍ إلى الحافظة (كل ملف وحده)</p><label class="flex items-center gap-2 mb-2 text-xs font-bold text-slate-600 cursor-pointer"><input type="checkbox" class="w-4 h-4" onchange="setCopyLink(this.checked)" ${localStorage.getItem('admin_copy_link') === '1' ? 'checked' : ''}> مع رابط الملف</label><div class="flex flex-wrap gap-2">${cbtns}</div><p class="text-[11px] text-slate-500 font-bold mt-2 leading-relaxed">لا يُرسل شيئاً ولا يغيّر الحالة. يحتاج لوحة مفاتيح تحفظ سجل الحافظة.</p></div>`;
                 }
             }
             bar.innerHTML = `<div class="bg-white border border-cyan-200 rounded-2xl p-4 shadow-sm">${inner}</div>`;
@@ -913,10 +917,13 @@
         // المهلة كلها يجب أن تبقى تحت نحو 5 ثوانٍ من الضغطة وإلا رفض المتصفح الكتابة.
         const SEQ_COPY_GAP = 250;
         let seqCopying = false;
+        // النسخ للنشر في إنستغرام وتيليجرام (ومنه IFTTT) بلا رابط من الأصل؛ إرسال الواتساب من الخادم بالرابط دائماً
+        const copyWithLink = () => localStorage.getItem('admin_copy_link') === '1';
+        window.setCopyLink = on => { localStorage.setItem('admin_copy_link', on ? '1' : '0'); };
         function seqText(p) { // نفس صيغة رسالة النشر في الخادم
             const bio = decodeFromHTML(p.shortBio || '').trim();
             const head = bio.split('\n')[0].replace(/\D/g, '') === String(p.refId).replace(/\D/g, '') ? '' : `ملف #${p.refId}\n`;
-            return head + bio + buildProfileShareLink(p.refId);
+            return head + bio + (copyWithLink() ? buildProfileShareLink(p.refId) : '');
         }
         async function seqWrite(text) {
             try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
