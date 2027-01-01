@@ -402,7 +402,13 @@
                     els.bulkBar.style.display = 'none';
 
                     // البحث التلقائي إذا توفر رقم الطلب
-                    if (targetRefId) {
+                    // #phone= : من رسالة واتساب لم تصل وليس لصاحبها محادثة (admin.html)
+                    const hashPhone = (location.hash.match(/^#phone=(\d{9,15})$/) || [])[1];
+                    if (hashPhone) {
+                        document.getElementById('search-type-phone').checked = true;
+                        els.searchInput.value = hashPhone;
+                        performQuickSearch();
+                    } else if (targetRefId) {
                         document.getElementById('search-type-ref').checked = true;
                         els.searchInput.value = targetRefId;
                         // open=wallet (من زر "النقاط والباقات" في admin.html): تُفتح نافذة إدارة الرصيد تلقائياً بعد وصول الملف
