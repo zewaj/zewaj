@@ -2823,7 +2823,7 @@
             if (!ph) { qaToast('رقم الجوال غير متوفر للتعديل', 'error'); return; }
             window.open('../../register.html?targetPhone=' + ph + '&mode=admin_edit', '_blank');
         }
-        function qaOpenWallet() { const c = qaCtx; if (!c) return; qaCloseModal(); openQuickProfile(c.refId, 'wallet'); }
+        function qaOpenWallet() { const c = qaCtx; if (!c) return; qaCloseModal(); const wm = document.getElementById('waIssuesModal'); if (wm) wm.remove(); openQuickProfile(c.refId, 'wallet'); }
 
         function qaEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
         function qaDigits(s) { return String(s || '').replace(/\D/g, ''); }
@@ -2877,8 +2877,12 @@
                     if (qaDigits(r.targetPhone) === ph) { undo.push([r, 'targetBanned', r.targetBanned]); r.targetBanned = patch.banned; }
                 }
             });
-            renderTable();
-            return () => { undo.reverse().forEach(u => { u[0][u[1]] = u[2]; }); renderTable(); };
+            (waIssuesState.issues || []).forEach(i => (i.profiles || []).forEach(f => {
+                if (patch.status !== undefined && String(f.refId) === String(refId)) { undo.push([f, 'status', f.status]); f.status = patch.status; }
+                if (patch.banned !== undefined && ph && waTail(i.p) === waTail(ph)) { undo.push([f, 'banned', f.banned]); f.banned = patch.banned; }
+            }));
+            renderTable(); renderWaBanner();
+            return () => { undo.reverse().forEach(u => { u[0][u[1]] = u[2]; }); renderTable(); renderWaBanner(); };
         }
 
         // تشغيل إجراء بالخلفية: تفاؤل فوري ← طلب ← نجاح (مزامنة صامتة) أو فشل (تراجع + نافذة)
@@ -2890,9 +2894,11 @@
             if (r.ok) {
                 t.set('✔ ' + (r.message || label), 'ok');
                 fetchData(true);
+                loadWaIssues(true);
             } else {
                 t.remove();
                 if (undo) undo();
+                const wm = document.getElementById('waIssuesModal'); if (wm) wm.remove();
                 if (!handleAuthError(r.message)) await showMsgModal('⚠️ لم يُنفَّذ: ' + label, r.message || 'تعذر تنفيذ الإجراء.');
                 fetchData(true);
             }
@@ -2930,6 +2936,16 @@
             qaDeleteArmed = false;
             // تحميل مسبق بالخلفية لبيانات الحظر (الباقات + العائلة + الحظر القائم) فتكون جاهزة حين يطلبها الأدمن
             qaBanInfoPromise = qaPost({ action: 'adminGetBanInfo', refId: qaCtx.refId, adminToken: state.adminToken }, 45000);
+            qaRenderMain();
+        }
+
+        // نفس لوحة ⚡ لملف صاحب رسالة لم تصل (قد لا يكون له طلب)
+        function openQuickActionsForIssue(ref, refId) {
+            const it = waIssuesState.issues.find(x => x.ref === ref); if (!it) return;
+            const f = (it.profiles || []).find(x => String(x.refId) === String(refId)); if (!f) return;
+            qaCtx = { refId: f.refId, phone: it.p, summary: f.unified, getStatus: () => f.status || 'نشط', getBanned: () => !!f.banned };
+            qaDeleteArmed = false;
+            qaBanInfoPromise = qaPost({ action: 'adminGetBanInfo', refId: f.refId, adminToken: state.adminToken }, 45000);
             qaRenderMain();
         }
 
@@ -3113,14 +3129,18 @@
             try {
                 const res = await fetch(SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'adminWaIssues', adminToken: state.adminToken }) });
                 const j = JSON.parse(await res.text());
-                if (j && j.success) { waIssuesState.issues = j.issues || []; waIssuesState.instance = j.instance || null; waIssuesState.retrying = j.retrying || 0; waIssuesState.at = Date.now(); renderWaBanner(); }
+                if (j && j.success) { waIssuesState.issues = j.issues || []; waIssuesState.instance = j.instance || null; waIssuesState.retrying = j.retrying || 0; waIssuesState.at = Date.now(); waIssuesState.hasStatus = 'autoDismissed' in j; renderWaBanner(); }
             } catch (e) { /* خادم قديم بلا هذا الإجراء أو انقطاع: لا شيء يظهر */ }
             finally { waIssuesState.busy = false; }
         }
 
+        // [2027-01-02] رسالة كل ملفات رقمها محذوفة أو متزوجة أو محظورة لا تظهر (والخادم يتجاهلها نهائياً)
+        function waLive(f) { return !f.banned && f.status !== 'محذوف' && !String(f.status || '').includes('تم الزواج'); }
+        function waList() { return waIssuesState.issues.filter(i => !(i.profiles || []).length || i.profiles.some(waLive)); }
+
         function renderWaBanner() {
             const el = document.getElementById('waIssueBanner'); if (!el) return;
-            const n = waIssuesState.issues.length, inst = waIssuesState.instance;
+            const n = waList().length, inst = waIssuesState.instance;
             let html = '';
             if (inst && inst.ok === false) html += `<div class="bg-rose-600 text-white rounded-2xl px-4 py-2.5 text-xs font-black shadow-sm mb-2">⚠️ جوال المنصة غير متصل بخدمة الواتساب (${waEsc(inst.s)}) — الرسائل الآلية لن تصل حتى يُعاد ربطه من لوحة UltraMsg. <span class="opacity-80 font-bold">آخر فحص ${waEsc(inst.at)}</span></div>`;
             if (n) html += `<button onclick="openWaIssues()" class="w-full text-right bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 rounded-2xl px-4 py-2.5 text-xs font-black shadow-sm flex items-center gap-2"><span class="text-base">📵</span><span class="flex-1">${n === 1 ? 'رسالة واتساب واحدة لم تصل' : n + ' رسائل واتساب لم تصل'} — اضغط للعرض وإعادة الإرسال</span>${waIssuesState.retrying ? `<span class="text-[10px] font-bold text-amber-600">(${waIssuesState.retrying} قيد الإعادة الآلية)</span>` : ''}</button>`;
@@ -3175,7 +3195,7 @@
         function waStripHtml(req) {
             if (!req) return '';
             // رسائل هذا الطلب، ومعها رسائل بلا رقم طلب لنفس جوال أحد الطرفين
-            const list = waIssuesState.issues.filter(i => i.r === req.reqId || (waSide(i, req) && (!i.r || i.ref === waIssuesState.focus)));
+            const list = waList().filter(i => i.r === req.reqId || (waSide(i, req) && (!i.r || i.ref === waIssuesState.focus)));
             if (!list.length) return '';
             const opened = waOpenedMap();
             const rows = list.map(i => {
@@ -3195,7 +3215,7 @@
                     </div></div>`;
             }).join('');
             return `<div class="bg-amber-50 border-b border-amber-300 px-2 max-h-[30vh] overflow-y-auto custom-scrollbar">${rows}
-                <button onclick="openWaIssues()" class="w-full py-1 text-[10px] font-black text-amber-700">📵 بقية الرسائل التي لم تصل (${waIssuesState.issues.length})</button></div>`;
+                <button onclick="openWaIssues()" class="w-full py-1 text-[10px] font-black text-amber-700">📵 بقية الرسائل التي لم تصل (${waList().length})</button></div>`;
         }
         function waRenderStrip() {
             const host = document.getElementById('waStripHost'); if (!host || !selectedReqId) return;
@@ -3221,7 +3241,7 @@
                 m.onclick = (e) => { if (e.target === m) m.remove(); };
                 m.innerHTML = `<div class="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[88dvh] flex flex-col">
                     <div class="flex items-center justify-between px-4 py-3 border-b border-slate-100"><b class="text-sm text-slate-800">📵 رسائل واتساب لم تصل</b><button onclick="document.getElementById('waIssuesModal').remove()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-black">✕</button></div>
-                    <p class="px-4 pt-2 text-[11px] text-slate-500 font-bold leading-relaxed">الطلب نفسه محفوظ ويظهر للعميل في الموقع؛ الذي لم يصل هو إشعار الواتساب. <b class="text-indigo-600">اضغط على أي رسالة لتفتح محادثتها.</b> «أعد الإرسال» يرسل النص الأصلي نفسه آلياً، و«واتساب يدوي» يفتح محادثة العميل من جوالك.</p>
+                    <p class="px-4 pt-2 text-[11px] text-slate-500 font-bold leading-relaxed">الطلب نفسه محفوظ ويظهر للعميل في الموقع؛ الذي لم يصل هو إشعار الواتساب. <b class="text-indigo-600">اضغط على أي رسالة لتفتح محادثتها.</b> «واتساب» يفتح محادثة العميل من جوالك والنص جاهز، و«الحالة» لتغييرها أو للحذف أو الحظر. رسائل المحذوف والمتزوج والمحظور تُزال وحدها.</p>
                     <div id="waIssuesList" class="p-3 overflow-y-auto flex flex-col gap-2"></div></div>`;
                 document.body.appendChild(m);
             }
@@ -3233,7 +3253,7 @@
             const box = document.getElementById('waIssuesList'); if (!box) return;
             const opened = waOpenedMap();
             // غير المفتوحة أولاً (الجديدة أعلى)، والتي فتحتها يدوياً في الأسفل بلون برتقالي حتى تضغط «أرسلتها»
-            const list = waIssuesState.issues.slice().sort((a, b) => (opened[a.ref] ? 1 : 0) - (opened[b.ref] ? 1 : 0));
+            const list = waList().slice().sort((a, b) => (opened[a.ref] ? 1 : 0) - (opened[b.ref] ? 1 : 0));
             const nOpened = list.filter(i => opened[i.ref]).length;
             if (!list.length) { box.innerHTML = '<p class="text-center text-sm text-emerald-600 font-black py-8">✓ لا توجد رسائل عالقة</p>'; return; }
             const head = `<p class="text-[11px] font-black text-slate-600 px-1">المتبقية: ${list.length - nOpened} ${nOpened ? ` · فتحتها يدوياً (تنتظر تأكيدك): ${nOpened}` : ''}</p>`;
@@ -3242,8 +3262,11 @@
                 const op = opened[i.ref];
                 const mins = op ? Math.max(0, Math.round((Date.now() - op) / 60000)) : 0;
                 const manualBtn = !i.p ? '' : (op
-                    ? `<button onclick="waDismiss('${waEsc(i.ref)}', this)" class="flex-1 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-black">✓ أرسلتها؟ اضغط لإزالتها <span class="opacity-80">(فُتحت منذ ${mins} د)</span></button><button onclick="waManual('${waEsc(i.ref)}', this)" class="px-3 py-2 rounded-xl bg-white text-amber-700 border border-amber-300 text-[11px] font-black">فتح مجدداً</button>`
-                    : `<button onclick="waManual('${waEsc(i.ref)}', this)" class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black">📲 أرسل يدوياً (واتساب)</button>`);
+                    ? `<button onclick="waDismiss('${waEsc(i.ref)}', this)" class="flex-1 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-black">✓ أرسلتها؟ أزلها <span class="opacity-80">(منذ ${mins} د)</span></button><button onclick="waManual('${waEsc(i.ref)}', this)" class="px-3 py-2 rounded-xl bg-white text-amber-700 border border-amber-300 text-[11px] font-black">📲 مجدداً</button>`
+                    : `<button onclick="waManual('${waEsc(i.ref)}', this)" class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black">📲 واتساب</button>`);
+                const live = (i.profiles || []).filter(waLive);
+                const statusBtns = live.map(f => `<button onclick="openQuickActionsForIssue('${waEsc(i.ref)}', '${jsq(f.refId)}')" class="${live.length > 1 ? 'basis-full' : 'flex-1'} py-2 rounded-xl bg-white text-indigo-700 border border-indigo-300 text-[11px] font-black">${live.length > 1 ? '#' + waEsc(f.refId) + ' ' + waEsc(f.relation) + ' · ' : ''}الحالة: ${waEsc(f.status)} ▾</button>`).join('')
+                    || (i.profiles || !waIssuesState.hasStatus ? '' : '<span class="flex-1 py-2 text-center rounded-xl bg-slate-50 text-slate-400 text-[11px] font-black">لا ملف لهذا الرقم</span>');
                 const matches = waMatches(i);
                 const goText = matches.length === 1 ? '💬 اضغط لفتح المحادثة ←' : matches.length > 1 ? `💬 له ${matches.length} محادثات، اضغط للاختيار` : (i.p ? '👤 لا محادثة له، اضغط لفتح ملفه' : '');
                 const chooser = waIssuesState.choose !== i.ref || matches.length < 2 ? '' : `<div class="flex flex-col gap-1 mt-1" onclick="event.stopPropagation()">${matches.map(r =>
@@ -3255,10 +3278,10 @@
                     <p class="text-[10px] text-slate-400 mt-1 truncate">${waEsc(i.pv)}</p>
                     ${goText ? `<p class="text-[11px] text-indigo-600 font-black mt-1">${goText}</p>` : ''}
                     ${chooser}
-                    <div class="flex gap-2 mt-2" onclick="event.stopPropagation()">
-                        ${manualBtn}
-                        <button onclick="waResend('${waEsc(i.ref)}', this)" class="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-black">🔁 آلياً</button>
-                        <button onclick="waDismiss('${waEsc(i.ref)}', this)" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-500 text-[11px] font-black">تجاهل</button>
+                    <div class="flex flex-wrap gap-2 mt-2" onclick="event.stopPropagation()">${manualBtn}${statusBtns}</div>
+                    <div class="flex gap-4 justify-end mt-1.5" onclick="event.stopPropagation()">
+                        <button onclick="waResend('${waEsc(i.ref)}', this)" class="text-[10px] font-black text-emerald-700 py-1">🔁 أعد الإرسال آلياً</button>
+                        <button onclick="waDismiss('${waEsc(i.ref)}', this)" class="text-[10px] font-black text-slate-400 py-1">تجاهل</button>
                     </div></div>`;
             }).join('');
         }
